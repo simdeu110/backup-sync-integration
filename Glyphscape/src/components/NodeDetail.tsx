@@ -986,11 +986,11 @@ export function NodeDetail({ node, historyDays, price, rates, primary, admin = f
             <button type="button" onClick={() => setBackupRetry((n) => n + 1)} className={`rounded-md border px-2.5 py-1 text-xs hover:bg-muted ${RING}`}>刷新</button>
           </div>
           {backupError ? (
-            <Placeholder tone="error"><span>{backupError}</span><button type="button" onClick={() => setBackupRetry((n) => n + 1)} className="ml-2 underline">重试</button></Placeholder>
+            <Placeholder className="min-h-24" tone="error"><span>{backupError}</span><button type="button" onClick={() => setBackupRetry((n) => n + 1)} className="ml-2 underline">重试</button></Placeholder>
           ) : backupLoading && backupRecords.length === 0 ? (
             <Skeleton className="h-24 w-full" />
           ) : backupRecords.length === 0 ? (
-            <Placeholder>暂无备份记录</Placeholder>
+            <Placeholder className="min-h-24">暂无备份记录</Placeholder>
           ) : (
             <div className="overflow-x-auto rounded-md border">
               <table className="w-full min-w-[760px] text-left text-xs">
