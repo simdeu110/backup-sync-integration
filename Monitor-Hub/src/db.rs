@@ -478,7 +478,8 @@ fn migrate_to_15(conn: &Connection) -> Result<()> {
 }
 
 fn migrate_to_16(conn: &Connection) -> Result<()> {
-    conn.execute_batch("
+    conn.execute_batch(
+        "
         CREATE TABLE IF NOT EXISTS backup_token (
           id INTEGER PRIMARY KEY,
           node_id INTEGER NOT NULL UNIQUE REFERENCES node(id) ON DELETE CASCADE,
@@ -503,7 +504,8 @@ fn migrate_to_16(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_backup_history_node_finished
           ON backup_history(node_id, finished_at DESC);
-    " )?;
+    ",
+    )?;
     Ok(())
 }
 
@@ -1624,11 +1626,13 @@ impl Db {
         Ok(self.conn().query_row("SELECT id FROM node WHERE token = ?1", [token], |r| r.get(0)).optional()?)
     }
 
-
     /// Creates or rotates a node's independent backup-report credential.
     pub fn set_backup_token(&self, node_id: i64, token_hash: &str, created_at: i64) -> Result<bool> {
         let conn = self.conn();
-        if conn.query_row("SELECT EXISTS(SELECT 1 FROM node WHERE id=?1)", [node_id], |r| r.get::<_, bool>(0))? == false {
+        if conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM node WHERE id=?1)", [node_id], |r| r.get::<_, bool>(0))?
+            == false
+        {
             return Ok(false);
         }
         conn.execute(
@@ -1644,9 +1648,10 @@ impl Db {
     }
 
     pub fn node_by_backup_token_hash(&self, token_hash: &str) -> Result<Option<i64>> {
-        Ok(self.conn().query_row(
-            "SELECT node_id FROM backup_token WHERE token_hash=?1", [token_hash], |r| r.get(0)
-        ).optional()?)
+        Ok(self
+            .conn()
+            .query_row("SELECT node_id FROM backup_token WHERE token_hash=?1", [token_hash], |r| r.get(0))
+            .optional()?)
     }
 
     /// Inserts one completed event. Repeated event IDs are accepted as no-ops.
@@ -1682,7 +1687,7 @@ impl Db {
                SELECT h2.id FROM backup_history h2
                WHERE h2.node_id=n.id AND h2.category=h.category
                ORDER BY h2.finished_at DESC,h2.id DESC LIMIT 1
-             ) WHERE n.public=1 ORDER BY n.sort,n.id,h.category"
+             ) WHERE n.public=1 ORDER BY n.sort,n.id,h.category",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(serde_json::json!({"node_id":r.get::<_,i64>(0)?,"category":r.get::<_,String>(1)?,"finished_at":r.get::<_,i64>(2)?,"status":r.get::<_,String>(3)?}))

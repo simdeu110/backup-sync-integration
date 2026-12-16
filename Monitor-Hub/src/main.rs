@@ -716,7 +716,10 @@ fn router(app: Shared) -> Router {
         .route("/api/backup/report", post(api::backup_report))
         .route("/api/backup/summaries", get(api::backup_summaries))
         .route("/api/nodes/{id}/backups", get(api::node_backups))
-        .route("/api/nodes/{id}/backup-token", post(api::create_backup_token).delete(api::revoke_backup_token))
+        .route(
+            "/api/nodes/{id}/backup-token",
+            post(api::create_backup_token).delete(api::revoke_backup_token),
+        )
         .route("/api/nodes/{id}/traffic", put(api::patch_traffic))
         .route("/api/nodes/{id}/ping-tasks", put(api::set_node_ping_tasks))
         .route("/api/ping-tasks", get(api::ping_tasks).post(api::save_ping_task))

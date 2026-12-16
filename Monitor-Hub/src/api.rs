@@ -1548,19 +1548,29 @@ pub async fn reset_token(_: Admin, State(app): State<Shared>, Path(id): Path<i64
 pub struct BackupReport {
     event_id: String,
     category: String,
-    #[serde(default)] object_name: String,
-    #[serde(default)] filename: String,
+    #[serde(default)]
+    object_name: String,
+    #[serde(default)]
+    filename: String,
     started_at: i64,
     finished_at: i64,
-    #[serde(default)] size: i64,
-    #[serde(default = "backup_default_source")] source: String,
+    #[serde(default)]
+    size: i64,
+    #[serde(default = "backup_default_source")]
+    source: String,
     status: String,
-    #[serde(default = "backup_default_verify")] verify_status: String,
-    #[serde(default)] error: String,
+    #[serde(default = "backup_default_verify")]
+    verify_status: String,
+    #[serde(default)]
+    error: String,
 }
 
-fn backup_default_source() -> String { "cron".to_owned() }
-fn backup_default_verify() -> String { "not_checked".to_owned() }
+fn backup_default_source() -> String {
+    "cron".to_owned()
+}
+fn backup_default_verify() -> String {
+    "not_checked".to_owned()
+}
 
 /// Server-to-server endpoint. Its credential is independent of the agent token
 /// and grants only the ability to append backup events for its own node.
@@ -1584,14 +1594,17 @@ pub async fn backup_report(
         Ok(None) => return answer(StatusCode::UNAUTHORIZED, "备份上报凭证无效或已撤销"),
         Err(e) => return fail(e),
     };
-    if report.event_id.is_empty() || report.event_id.len() > 128
+    if report.event_id.is_empty()
+        || report.event_id.len() > 128
         || !matches!(report.category.as_str(), "website" | "database")
         || !matches!(report.status.as_str(), "success" | "failed")
         || !matches!(report.source.as_str(), "cron" | "manual")
         || !matches!(report.verify_status.as_str(), "verified" | "failed" | "not_available" | "not_checked")
-        || report.started_at <= 0 || report.finished_at < report.started_at
+        || report.started_at <= 0
+        || report.finished_at < report.started_at
         || report.finished_at > chrono::Utc::now().timestamp() + 300
-        || report.size < 0 || report.size > (1_i64 << 60)
+        || report.size < 0
+        || report.size > (1_i64 << 60)
         || report.object_name.chars().count() > 255
         || report.filename.chars().count() > 255
         || report.error.chars().count() > 1000
@@ -1613,7 +1626,10 @@ pub async fn backup_report(
         "error": clean(&report.error, 500),
     });
     match app.db.insert_backup_event(node_id, &event) {
-        Ok(inserted) => ([(header::CACHE_CONTROL, "no-store")], Json(json!({"ok":true,"duplicate":!inserted}))).into_response(),
+        Ok(inserted) => {
+            ([(header::CACHE_CONTROL, "no-store")], Json(json!({"ok":true,"duplicate":!inserted})))
+                .into_response()
+        }
         Err(e) => fail(e),
     }
 }
@@ -1624,20 +1640,18 @@ pub async fn backup_summaries(State(app): State<Shared>) -> Response {
         return answer(StatusCode::UNAUTHORIZED, "需要登录后查看");
     }
     match app.db.backup_summaries() {
-        Ok(rows) => ([(header::CACHE_CONTROL, "public, max-age=30")], Json(json!({"summaries":rows}))).into_response(),
+        Ok(rows) => {
+            ([(header::CACHE_CONTROL, "public, max-age=30")], Json(json!({"summaries":rows}))).into_response()
+        }
         Err(e) => fail(e),
     }
 }
 
 /// Full history is restricted at the extractor, not merely hidden by a theme.
-pub async fn node_backups(
-    _: Admin,
-    State(app): State<Shared>,
-    Path(id): Path<i64>,
-) -> Response {
+pub async fn node_backups(_: Admin, State(app): State<Shared>, Path(id): Path<i64>) -> Response {
     match app.db.node(id) {
         Ok(None) => return no_such_node(),
-        Ok(Some(_)) => {},
+        Ok(Some(_)) => {}
         Err(e) => return fail(e),
     }
     match app.db.backup_history(id, 200) {
@@ -1647,11 +1661,7 @@ pub async fn node_backups(
 }
 
 /// Creates or rotates the separate backup-report token. It is shown only once.
-pub async fn create_backup_token(
-    _: Admin,
-    State(app): State<Shared>,
-    Path(id): Path<i64>,
-) -> Response {
+pub async fn create_backup_token(_: Admin, State(app): State<Shared>, Path(id): Path<i64>) -> Response {
     let token = random_token();
     match app.db.set_backup_token(id, &crate::auth::sha256(&token), Utc::now().timestamp()) {
         Ok(true) => ([(header::CACHE_CONTROL, "no-store")], Json(json!({"token":token}))).into_response(),
