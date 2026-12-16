@@ -1629,9 +1629,8 @@ impl Db {
     /// Creates or rotates a node's independent backup-report credential.
     pub fn set_backup_token(&self, node_id: i64, token_hash: &str, created_at: i64) -> Result<bool> {
         let conn = self.conn();
-        if conn
+        if !conn
             .query_row("SELECT EXISTS(SELECT 1 FROM node WHERE id=?1)", [node_id], |r| r.get::<_, bool>(0))?
-            == false
         {
             return Ok(false);
         }
