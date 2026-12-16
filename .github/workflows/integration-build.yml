@@ -1,0 +1,159 @@
+name: Integration Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Monitor-Hub/**'
+      - 'Glyphscape/**'
+      - 'Bt-Safe-Backup/**'
+      - '.github/workflows/integration-build.yml'
+  pull_request:
+    paths:
+      - 'Monitor-Hub/**'
+      - 'Glyphscape/**'
+      - 'Bt-Safe-Backup/**'
+      - '.github/workflows/integration-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout integration source
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            Monitor-Hub/web-admin/package-lock.json
+            Glyphscape/package-lock.json
+
+      - name: Install build utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck zip
+
+      # Monitor Hub
+      - name: Prepare Monitor Hub default theme
+        working-directory: Monitor-Hub
+        run: ./scripts/theme.sh
+
+      - name: Build and test Monitor Hub admin frontend
+        working-directory: Monitor-Hub/web-admin
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Install pinned Rust toolchain
+        working-directory: Monitor-Hub
+        run: rustup toolchain install
+
+      - name: Check Rust formatting
+        working-directory: Monitor-Hub
+        run: cargo fmt --all --check
+
+      - name: Run Rust Clippy
+        working-directory: Monitor-Hub
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run Monitor Hub tests
+        working-directory: Monitor-Hub
+        run: cargo test --locked
+
+      - name: Check shell scripts
+        working-directory: Monitor-Hub
+        run: shellcheck -S warning install.sh install-hub.sh scripts/*.sh
+
+      - name: Install musl Rust target
+        working-directory: Monitor-Hub
+        run: rustup target add x86_64-unknown-linux-musl
+
+      - name: Install cross compiler
+        working-directory: Monitor-Hub
+        run: cargo install --locked cross
+
+      - name: Build Linux x86_64 musl binary
+        working-directory: Monitor-Hub
+        run: cross build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Collect Monitor Hub binary
+        run: |
+          mkdir -p artifacts
+          cp Monitor-Hub/target/x86_64-unknown-linux-musl/release/monitor-hub \
+            artifacts/monitor-hub-x86_64-unknown-linux-musl
+
+      # Glyphscape
+      - name: Install Glyphscape dependencies
+        working-directory: Glyphscape
+        run: npm ci
+
+      - name: Lint Glyphscape
+        working-directory: Glyphscape
+        run: npm run lint
+
+      - name: Test Glyphscape
+        working-directory: Glyphscape
+        run: npm test
+
+      - name: Build and package Glyphscape
+        working-directory: Glyphscape
+        run: npm run pack
+
+      - name: Collect Glyphscape package
+        run: |
+          cp Glyphscape/theme.tar.gz artifacts/glyphscape-theme.tar.gz
+          if [ -f Glyphscape/theme.tar.gz.sha256 ]; then
+            cp Glyphscape/theme.tar.gz.sha256 artifacts/glyphscape-theme.tar.gz.sha256
+          fi
+
+      # Bt-Safe-Backup
+      - name: Check Bt-Safe-Backup Python source
+        run: |
+          python3 -m compileall -q Bt-Safe-Backup
+          python3 -m py_compile \
+            Bt-Safe-Backup/btsafebackup_main.py \
+            Bt-Safe-Backup/worker.py \
+            Bt-Safe-Backup/lib/core.py \
+            Bt-Safe-Backup/lib/monitor_sync.py
+
+      - name: Check Bt-Safe-Backup installer syntax
+        run: bash -n Bt-Safe-Backup/install.sh
+
+      - name: Package Bt-Safe-Backup
+        run: |
+          cd Bt-Safe-Backup
+          zip -qr ../artifacts/bt-safe-backup.zip . \
+            -x '*/__pycache__/*' '*.pyc' '*.pyo' \
+               'logs/*' 'config/*.json' 'config/*.ini'
+
+      # Checksums and artifacts
+      - name: Generate SHA256 checksums
+        run: |
+          cd artifacts
+          sha256sum \
+            monitor-hub-x86_64-unknown-linux-musl \
+            glyphscape-theme.tar.gz \
+            bt-safe-backup.zip > SHA256SUMS
+
+      - name: Upload all build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: backup-sync-integration-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30

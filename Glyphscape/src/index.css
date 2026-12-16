@@ -1,0 +1,440 @@
+/* Scan this app's own source and nothing else. Tailwind's automatic detection
+   walks the whole repository, turning a word in an unrelated file into a utility
+   class in the shipped stylesheet. The vendored pond is plain JavaScript that
+   names no class, so it is left out as well. */
+@import "tailwindcss" source(none);
+@source "../index.html";
+@source "../src/App.tsx";
+@source "../src/components";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Paper and ink, after the pond itself: the two page colours are the pond's own
+   (`page` in vendor/ascii-pond/pond.js), so its water and the page are one
+   surface. One accent, terracotta, for what needs attention and for the nodes on
+   the globe; amber for what will need it soon. Everything else is ink.
+   Amber is a step darker than the ochre it was, #9a6b1c, which gave only 4.25:1
+   on the paper, and the offline grey a step darker than #9a958e, whose dot was
+   2.9:1 on a card; now 5.1:1 and 3.3:1. */
+:root {
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #f5f4f1;
+  --foreground: #262523;
+  --card: #fdfcfa;
+  --card-foreground: #262523;
+  --popover: #fdfcfa;
+  --primary: #262523;
+  --primary-foreground: #fdfcfa;
+  --secondary: #ebe8e2;
+  --secondary-foreground: #262523;
+  --muted: #ebe8e2;
+  --muted-foreground: #68635c;
+  --accent: #ebe8e2;
+  --accent-foreground: #262523;
+  --border: rgb(38 37 35 / 11%);
+  --ring: #a39e96;
+  --hot: #b84a32;
+  --destructive: #b84a32;
+  --warn: #8a5f14;
+  --online: #5f8a52;
+  --offline: #8f8a83;
+  /* Charts: ink for one series; sky for what comes in and terracotta for what
+     goes out; then ochre, sage and heather for further latency probes, each also
+     told apart by its dash. */
+  --ink: #3b3936;
+  --rx: #4f7ea6;
+  --tx: #c8623f;
+  --chart-1: #4f7ea6;
+  --chart-2: #c8623f;
+  --chart-3: #a8841a;
+  --chart-4: #6b8f5e;
+  --chart-5: #8a74b0;
+  /* The globe. */
+  --globe: #ece8e1;
+  --globe-land: #3b3936;
+  --marker: #c8623f;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #1a1917;
+  --foreground: #f2ece5;
+  --card: #232120;
+  --card-foreground: #f2ece5;
+  --popover: #2a2826;
+  --primary: #efe8e1;
+  --primary-foreground: #1f1d1b;
+  --secondary: #2f2d2a;
+  --secondary-foreground: #f2ece5;
+  --muted: #2f2d2a;
+  --muted-foreground: #a8a198;
+  --accent: #2f2d2a;
+  --accent-foreground: #f2ece5;
+  --border: rgb(255 247 240 / 10%);
+  --ring: #7a746d;
+  --hot: #e58a6c;
+  --destructive: #e58a6c;
+  --warn: #dcb062;
+  --online: #8db57c;
+  --offline: #7d776f;
+  --ink: #ded7d0;
+  --rx: #8fb6d8;
+  --tx: #e08b6e;
+  --chart-1: #8fb6d8;
+  --chart-2: #e08b6e;
+  --chart-3: #e2bd6a;
+  --chart-4: #9fc48e;
+  --chart-5: #b7a5e0;
+  --globe: #24221f;
+  --globe-land: #e6ded4;
+  --marker: #e8906f;
+}
+
+/* The ghost realm's palettes (scene "wraith", lib/scene.ts): grey-green under an
+   overcast day and a moonless night, after the realm itself, so where it shows
+   through, it and the page are one surface. Chosen by the root's `wraith`
+   class; the realm's own page colour is its `page` in vendor/ascii-ghost. */
+:root.wraith:not(.dark) {
+  --background: #b8bfbd;
+  --foreground: #151918;
+  --card: #d2d7d5;
+  --card-foreground: #151918;
+  --popover: #dce0de;
+  --primary: #151918;
+  --primary-foreground: #d2d7d5;
+  --secondary: #c2c8c6;
+  --secondary-foreground: #151918;
+  --muted: #c2c8c6;
+  --muted-foreground: #323937;
+  --accent: #c2c8c6;
+  --accent-foreground: #151918;
+  --border: rgb(16 20 19 / 16%);
+  --ring: #6c7570;
+  --hot: #962f2f;
+  --destructive: #962f2f;
+  /* Darker than the #6e5210 it was, which gave 3.9:1 on the grey sky; 4.8:1. */
+  --warn: #5e450c;
+  --online: #2f6a4c;
+  --offline: #5f6763;
+  --ink: #1d2321;
+  --rx: #2f5a92;
+  --tx: #7a4a7a;
+  --chart-1: #2f5a92;
+  --chart-2: #7a4a7a;
+  --chart-3: #7a5d18;
+  --chart-4: #2f6a4c;
+  --chart-5: #55558f;
+  --globe: #cdd3d1;
+  --globe-land: #1d2321;
+  --marker: #2f5a92;
+}
+
+:root.wraith.dark {
+  --background: #060808;
+  --foreground: #e6e9e8;
+  --card: #111413;
+  --card-foreground: #e6e9e8;
+  --popover: #161a19;
+  --primary: #e6e9e8;
+  --primary-foreground: #111413;
+  --secondary: #1b201e;
+  --secondary-foreground: #e6e9e8;
+  --muted: #1b201e;
+  --muted-foreground: #96a09c;
+  --accent: #1b201e;
+  --accent-foreground: #e6e9e8;
+  --border: rgb(230 236 233 / 10%);
+  --ring: #66706c;
+  --hot: #e07a7a;
+  --destructive: #e07a7a;
+  --warn: #d8b26a;
+  --online: #7fc6a0;
+  --offline: #66706c;
+  --ink: #d3dad7;
+  --rx: #9cb8e6;
+  --tx: #caa0d6;
+  --chart-1: #9cb8e6;
+  --chart-2: #caa0d6;
+  --chart-3: #d8b26a;
+  --chart-4: #7fc6a0;
+  --chart-5: #a9a9e6;
+  --globe: #101312;
+  --globe-land: #d8dfdc;
+  --marker: #b8d0ff;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-mono: var(--mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-hot: var(--hot);
+  --color-warn: var(--warn);
+  --color-online: var(--online);
+  --color-offline: var(--offline);
+  --color-ink: var(--ink);
+  --color-rx: var(--rx);
+  --color-tx: var(--tx);
+  --color-marker: var(--marker);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  /* Reserve the scrollbar's width on every page: without it, leaving a route
+     whose content exceeds the fold widens the page. */
+  html { scrollbar-gutter: stable; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "palt";
+  }
+  ::selection { background: color-mix(in srgb, var(--foreground) 18%, transparent); }
+}
+
+/* Every figure is set in the pond's monospace: digits of one width keep live
+   numbers from shifting as they update, and columns of them line up. The
+   Chinese beside a figure falls through to the system's own font. */
+:root {
+  --mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+/* The CPU chart takes keyboard focus for its cursor (detail/Plot.tsx); a click
+   leaves no focus box round the plot, keyboard focus a quiet ring. */
+.plot:focus:not(:focus-visible) {
+  outline: none;
+}
+.plot:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.tnum {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+/* A space in a monospace is as wide as a digit, which pulls "30 天 8 小时" and
+   "1.74 / 4.00 GB" apart into separate words. Drawn back to the width of a
+   space in running text. */
+.tnum {
+  word-spacing: -0.25em;
+}
+
+/* The pond: the water at the head of the page, behind the header and the
+   overview and nowhere else. Its lower edge fades into the page, so the fish
+   swim off into the paper rather than against a line. */
+.pond,
+.scene-still-pond {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent);
+}
+/* In forced-colours mode its glyphs turn into unreadable blocks, and it is decoration. */
+@media (forced-colors: active) {
+  .pond,
+  .scene-still-pond { display: none; }
+}
+
+/* The realm: the head of the page, behind the header and the overview and
+   nowhere else, as the pond is. Its lower edge fades into the page,
+   so the graveyard sinks into it rather than ending on a line. */
+.realm,
+.scene-still-realm {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  /* The top fades too: the realm darkens its sky overhead, and the header sits there. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 160px, #000 calc(100% - 90px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 160px, #000 calc(100% - 90px), transparent);
+}
+.realm[hidden] { display: none; }
+/* Over the light realm's grey sky, secondary text takes one step darker to stay legible. */
+:root:not(.dark) .isolate:has(> .realm) {
+  --muted-foreground: #242a28;
+}
+/* ...blending with the rest of the palette. */
+.palette-fade .isolate:has(> .realm) {
+  transition: --muted-foreground 560ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+/* The light realm darkens toward its sides under a heavy vignette, which is
+   where the overview's text runs: lift it there, a veil of the page colour
+   laid over the scene and fading out toward the middle. */
+.isolate:has(> .realm:not([hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to right, rgb(184 191 189 / 62%), rgb(184 191 189 / 30%) 40%, transparent 60%, rgb(184 191 189 / 40%));
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 90px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 90px), transparent);
+  transition: opacity 560ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+/* Not in the dark, where the vignette is the night itself. */
+.dark .isolate:has(> .realm:not([hidden]))::after {
+  opacity: 0;
+}
+/* In forced-colours mode its glyphs turn into unreadable blocks, and it is decoration. */
+@media (forced-colors: active) {
+  .realm,
+  .scene-still-realm { display: none; }
+}
+
+/* Text over a scene -- the overview, a node's name -- carries a halo of the
+   page's own colour: where a koi or a ghost drifts behind a figure, the figure
+   stays clean. On bare paper the halo is the paper and shows as nothing. */
+.scene-band [data-pond-dim],
+.scene-band [data-sky-dim] {
+  text-shadow: 0 0 2px var(--background), 0 0 6px var(--background), 0 0 12px var(--background);
+}
+
+/* The palette change (lib/palette.ts): every colour token is registered as a
+   colour, so while `.palette-fade` is on the root they blend from the old
+   palette to the new in one ease-in-out sine, the background scene blending in
+   step. The page's own hover transitions are held meanwhile, or each would
+   restart on every frame of the blend. */
+@property --background { syntax: "<color>"; inherits: true; initial-value: #f5f4f1; }
+@property --foreground { syntax: "<color>"; inherits: true; initial-value: #262523; }
+@property --card { syntax: "<color>"; inherits: true; initial-value: #fdfcfa; }
+@property --card-foreground { syntax: "<color>"; inherits: true; initial-value: #262523; }
+@property --popover { syntax: "<color>"; inherits: true; initial-value: #fdfcfa; }
+@property --primary { syntax: "<color>"; inherits: true; initial-value: #262523; }
+@property --primary-foreground { syntax: "<color>"; inherits: true; initial-value: #fdfcfa; }
+@property --secondary { syntax: "<color>"; inherits: true; initial-value: #ebe8e2; }
+@property --secondary-foreground { syntax: "<color>"; inherits: true; initial-value: #262523; }
+@property --muted { syntax: "<color>"; inherits: true; initial-value: #ebe8e2; }
+@property --muted-foreground { syntax: "<color>"; inherits: true; initial-value: #68635c; }
+@property --accent { syntax: "<color>"; inherits: true; initial-value: #ebe8e2; }
+@property --accent-foreground { syntax: "<color>"; inherits: true; initial-value: #262523; }
+@property --border { syntax: "<color>"; inherits: true; initial-value: rgb(38 37 35 / 11%); }
+@property --ring { syntax: "<color>"; inherits: true; initial-value: #a39e96; }
+@property --hot { syntax: "<color>"; inherits: true; initial-value: #b84a32; }
+@property --destructive { syntax: "<color>"; inherits: true; initial-value: #b84a32; }
+@property --warn { syntax: "<color>"; inherits: true; initial-value: #8a5f14; }
+@property --online { syntax: "<color>"; inherits: true; initial-value: #5f8a52; }
+@property --offline { syntax: "<color>"; inherits: true; initial-value: #8f8a83; }
+@property --ink { syntax: "<color>"; inherits: true; initial-value: #3b3936; }
+@property --rx { syntax: "<color>"; inherits: true; initial-value: #4f7ea6; }
+@property --tx { syntax: "<color>"; inherits: true; initial-value: #c8623f; }
+@property --chart-1 { syntax: "<color>"; inherits: true; initial-value: #4f7ea6; }
+@property --chart-2 { syntax: "<color>"; inherits: true; initial-value: #c8623f; }
+@property --chart-3 { syntax: "<color>"; inherits: true; initial-value: #a8841a; }
+@property --chart-4 { syntax: "<color>"; inherits: true; initial-value: #6b8f5e; }
+@property --chart-5 { syntax: "<color>"; inherits: true; initial-value: #8a74b0; }
+@property --globe { syntax: "<color>"; inherits: true; initial-value: #ece8e1; }
+@property --globe-land { syntax: "<color>"; inherits: true; initial-value: #3b3936; }
+@property --marker { syntax: "<color>"; inherits: true; initial-value: #c8623f; }
+:root.palette-fade {
+  transition-property: --background, --foreground, --card, --card-foreground, --popover, --primary, --primary-foreground, --secondary, --secondary-foreground, --muted, --muted-foreground, --accent, --accent-foreground, --border, --ring, --hot, --destructive, --warn, --online, --offline, --ink, --rx, --tx, --chart-1, --chart-2, --chart-3, --chart-4, --chart-5, --globe, --globe-land, --marker;
+  transition-duration: 560ms;
+  transition-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+}
+/* The one element let off is the head of the page (`scene-band`, App.tsx),
+   whose own transition carries the realm's --muted-foreground step above. It
+   is named by a class: `:not(:has(> .realm))` asked every element on the page
+   about its children on each frame of the blend. */
+:root.palette-fade *:not(.scene-band) {
+  transition: none !important;
+}
+
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Between the list and a node page (App.tsx, swapPage): use normal source-over
+   compositing instead of the UA default `plus-lighter`. Under `plus-lighter`,
+   asymmetric fade curves push `alpha_old + alpha_new > 1` mid-transition and
+   flash light scenes bright white; holding `old` opaque beneath `new` fading
+   0 -> 1 keeps total luminance strictly constant with zero header bounce. */
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes main-rise {
+  from {
+    transform: translateY(6px);
+  }
+}
+.route-main-enter {
+  animation: main-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+:root.route-swap::view-transition-old(root),
+:root.route-swap::view-transition-new(root),
+:root.palette-swap::view-transition-old(root),
+:root.palette-swap::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+:root.route-swap::view-transition-old(root) {
+  animation: none;
+}
+:root.route-swap::view-transition-new(root) {
+  animation: vt-fade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* The palette / scene change (lib/palette.ts): the new page dissolves cleanly
+   over the old snapshot in the blend's own time and ease. */
+:root.palette-swap::view-transition-old(root) {
+  animation: none;
+}
+:root.palette-swap::view-transition-new(root) {
+  animation: vt-fade-in 560ms cubic-bezier(0.37, 0, 0.63, 1) both;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
+
+[role="menu"] {
+  transform-origin: top right;
+  animation: menu-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [role="menu"],
+  .route-main-enter {
+    animation: none;
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.01ms;
+  }
+}

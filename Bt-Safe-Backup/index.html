@@ -1,0 +1,497 @@
+<div class="bt-form">
+  <style>
+    .bs-wrap{padding:18px;color:#333;font-size:13px}.bs-card{background:#fff;border:1px solid #e8e8e8;border-radius:8px;padding:18px;margin:0 0 15px}.bs-title{font-size:16px;font-weight:600;margin:0 0 14px}.bs-grid{display:grid;grid-template-columns:repeat(2,minmax(260px,1fr));gap:12px}.bs-field label{display:block;margin:0 0 5px;color:#555}.bs-field input:not([type=checkbox]):not([type=radio]),.bs-field select{width:100%;height:34px;border:1px solid #ddd;border-radius:4px;padding:5px 8px;box-sizing:border-box}.bs-field input[type=checkbox],.bs-field input[type=radio]{width:16px!important;height:16px!important;min-width:16px;max-width:16px;display:inline-block!important;position:static!important;float:none!important;margin:0 7px 0 0!important;padding:0!important;vertical-align:middle;}.bs-field label{display:flex;align-items:center;gap:4px;}.bs-field label input[type=checkbox],.bs-field label input[type=radio]{flex:0 0 16px;}.bs-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.bs-btn{border:0;border-radius:4px;padding:8px 14px;background:#20a53a;color:#fff;cursor:pointer}.bs-btn.secondary{background:#57606a}.bs-btn.warn{background:#d9822b}.bs-list{display:grid;grid-template-columns:repeat(2,minmax(220px,1fr));gap:6px;max-height:220px;overflow:auto}.bs-item{padding:7px;border:1px solid #eee;border-radius:4px}.bs-tip{color:#888;line-height:1.7}.bs-status{padding:10px;background:#f6f8fa;border-radius:4px;white-space:pre-wrap;word-break:break-all}.bs-status.ok{background:#edf8ef;color:#176b2c}.bs-status.err{background:#fff0f0;color:#a12626}.bs-status.wait{background:#fff8e8;color:#805600}.bs-btn:disabled{opacity:.55;cursor:wait}.bs-fingerprint{font-family:monospace;font-size:12px}.bs-tabs{display:flex;gap:10px;margin-bottom:14px}.bs-tabs span{padding:8px 12px;background:#eef2f6;border-radius:4px}.bs-full{grid-column:1/-1}.bs-field textarea{width:100%;min-height:76px;border:1px solid #ddd;border-radius:4px;padding:8px;box-sizing:border-box;font-family:inherit}
+  </style>
+  <div class="bs-wrap">
+    <div class="bs-card">
+      <div class="bs-title">服务器时间</div>
+      <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:center;">
+        <div>
+          <div class="bs-tip">服务器本地时间</div>
+          <div id="serverClock" style="font-size:28px;font-weight:600;font-family:monospace;">--:--:--</div>
+          <div id="serverDate" class="bs-tip">----</div>
+        </div>
+        <div>
+          <div class="bs-tip">服务器时区</div>
+          <div id="serverTimezone">读取中</div>
+        </div>
+        <div>
+          <div class="bs-tip">UTC 偏移</div>
+          <div id="serverOffset">读取中</div>
+        </div>
+        <div>
+          <div class="bs-tip">UTC 时间</div>
+          <div id="serverUTC" style="font-family:monospace;">读取中</div>
+        </div>
+        <div>
+          <div class="bs-tip">系统时间同步</div>
+          <div id="serverNTP">读取中</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bs-card">
+      <div class="bs-title">独立异地备份 · v0.1.3</div>
+      <div class="bs-tip">仅使用本插件自己的 FTPS 配置、备份目录和日志。不会读取或修改 FTP Storage 的配置、记录或远端文件。第一版只支持显式 FTPS（AUTH TLS），并通过 SHA-256 证书指纹绑定验证服务器身份。</div>
+    </div>
+    <div class="bs-card">
+      <div class="bs-title">1. FTPS 目标配置</div>
+      <div class="bs-grid">
+        <div class="bs-field"><label>服务器地址</label><input id="host" placeholder="backup.example.com"></div>
+        <div class="bs-field"><label>端口（显式 FTPS 默认 21）</label><input id="port" type="number" value="21"></div>
+        <div class="bs-field"><label>用户名</label><input id="username"></div>
+        <div class="bs-field"><label>密码</label><input id="password" type="password" placeholder="留空表示保留已保存密码"></div>
+        <div class="bs-field"><label>远程目录（独立目录）</label><input id="remote_dir" value="/btsafebackup"></div>
+        <div class="bs-field"><label>上传后校验</label><select id="verify"><option value="1">严格校验：回读远端文件并计算 SHA-256</option><option value="0">仅计算本地 SHA-256</option></select></div>
+        <div class="bs-field bs-full"><label>服务器证书 SHA-256 指纹</label><input id="cert_sha256" class="bs-fingerprint" placeholder="先获取指纹，核对后保存（必填）"></div>
+      </div>
+      <div class="bs-tip">首次点击“获取证书指纹”后，请通过远端服务器管理端或其他可信渠道核对指纹。核对一致后再保存。证书更换后需要重新核对并更新指纹。</div>
+      <div class="bs-actions"><button class="bs-btn secondary" id="btnFingerprint" onclick="bsGetFingerprint()">获取证书指纹</button><button class="bs-btn" id="btnSave" onclick="bsSave()">保存配置</button><button class="bs-btn secondary" id="btnTest" onclick="bsTest()">测试 FTPS 连接</button></div><div id="ftpsStatus" class="bs-status">等待操作</div>
+    </div>
+    <div class="bs-card">
+      <div class="bs-title">2. 网站完整备份</div>
+      <div class="bs-field"><label><input type="checkbox" id="site_enabled"> 启用网站备份</label></div>
+      <div class="bs-field" style="margin:10px 0"><label>压缩格式</label><select id="site_format"><option value="zip">ZIP</option><option value="tar.gz">TAR.GZ</option></select></div>
+      <div id="sites" class="bs-list">正在读取网站列表…</div>
+      <div class="bs-actions"><button class="bs-btn" onclick="bsSave(null,'#websiteStatus',this)">保存配置</button><button class="bs-btn warn" onclick="bsRun('website',this)">立即执行网站备份</button></div><div id="websiteStatus" class="bs-status">等待操作</div>
+    </div>
+    <div class="bs-card">
+      <div class="bs-title">3. 数据库完整备份</div>
+      <div class="bs-field"><label><input type="checkbox" id="db_enabled"> 启用数据库备份</label></div>
+      <div class="bs-field" style="margin:10px 0"><label><input type="checkbox" id="db_gzip" checked> 导出为 SQL.GZ（取消则为 SQL）</label></div>
+      <div id="databases" class="bs-list">正在读取数据库列表…</div>
+      <div class="bs-actions"><button class="bs-btn" onclick="bsSave(null,'#databaseStatus',this)">保存配置</button><button class="bs-btn warn" onclick="bsRun('database',this)">立即执行数据库备份</button></div><div id="databaseStatus" class="bs-status">等待操作</div>
+    </div>
+    <div class="bs-card">
+      <div class="bs-title">4. 独立定时任务</div>
+      <div class="bs-grid">
+        <div class="bs-field"><label><input type="checkbox" id="site_schedule_enabled"> 启用网站备份计划</label><select id="site_frequency"><option value="daily">每天</option><option value="weekly">每周</option></select><input id="site_time" type="time" value="03:00"><select id="site_weekday"><option value="0">周日</option><option value="1">周一</option><option value="2">周二</option><option value="3">周三</option><option value="4">周四</option><option value="5">周五</option><option value="6">周六</option></select></div>
+        <div class="bs-field"><label><input type="checkbox" id="db_schedule_enabled"> 启用数据库备份计划</label><select id="db_frequency"><option value="daily">每天</option><option value="weekly">每周</option></select><input id="db_time" type="time" value="04:00"><select id="db_weekday"><option value="0">周日</option><option value="1">周一</option><option value="2">周二</option><option value="3">周三</option><option value="4">周四</option><option value="5">周五</option><option value="6">周六</option></select></div>
+      </div>
+      <div class="bs-actions"><button class="bs-btn" onclick="bsSave(null,'#scheduleStatus',this)">保存独立计划</button></div><div id="scheduleStatus" class="bs-status">等待操作</div>
+      <div class="bs-tip">两个任务使用独立的 cron.d 配置项，不修改用户现有 crontab。时间按服务器本地时区执行。</div>
+    </div>
+
+    <div class="bs-card" id="monitorHubSync">
+      <div class="bs-title">5. Monitor Hub 备份记录同步</div>
+      <div class="bs-field"><label><input type="checkbox" id="monitor_sync_enabled"> 启用备份记录同步</label></div>
+      <div class="bs-grid" style="margin-top:10px;">
+        <div class="bs-field bs-full"><label for="monitor_hub_url">Monitor Hub 地址</label><input type="url" id="monitor_hub_url" placeholder="https://tanzhen.wau.cc"></div>
+        <div class="bs-field bs-full"><label for="monitor_backup_token">本 VPS 专属 Backup Token</label><input type="password" id="monitor_backup_token" autocomplete="new-password" placeholder="填写 Hub 后台为本节点生成的 Token；留空保留已保存 Token"></div>
+      </div>
+      <div class="bs-tip" id="monitorSyncStatus">同步尚未启用</div>
+      <div class="bs-tip">同步队列独立于备份执行。Hub 暂时不可用时，记录会留在本机并自动重试；不会影响备份、FTPS 上传、SHA-256 校验或 Telegram 通知。仅上报备份记录元数据，不上传备份文件、FTP/数据库密码、Telegram Token 或 SHA-256 原文。</div>
+      <div class="bs-actions"><button class="bs-btn" type="button" onclick="bsSave(null,'#monitorSyncStatus',this)">保存同步设置</button></div>
+    </div>
+
+    <div class="bs-card" id="backupAlerts">
+      <div class="bs-title">6. 异常告警</div>
+      <div class="bs-field">
+        <label><input type="checkbox" id="alerts_enabled"> 启用备份失败 Telegram 通知</label>
+      </div>
+      <div class="bs-field" style="margin-top:12px;">
+        <label for="telegram_bot_token">Telegram Bot Token</label>
+        <input type="password" id="telegram_bot_token" autocomplete="new-password"
+               placeholder="填写 Bot Token；留空表示保留已保存的 Token">
+      </div>
+      <div class="bs-field" style="margin-top:12px;">
+        <label for="telegram_chat_id">Telegram Chat ID</label>
+        <input type="text" id="telegram_chat_id"
+               placeholder="数字 ID、群组 ID（通常为负数）或 @频道用户名">
+      </div>
+      <div class="bs-tip" id="telegramConfigStatus">Telegram 尚未配置</div>
+      <div class="bs-tip">仅网站或数据库备份失败时发送通知，备份成功不通知。同一对象持续失败会合并告警；故障恢复后再次失败才会重新通知。直接通过 Telegram HTTPS API 发送，无需配置宝塔 SMTP。Bot Token 只保存在服务器端，不会回传到浏览器。</div>
+      <div class="bs-actions">
+        <button class="bs-btn" type="button" onclick="bsSaveAlert()">保存告警设置</button>
+        <button class="bs-btn secondary" type="button" id="btnTestAlert" onclick="bsTestAlert()">发送 Telegram 测试消息</button>
+      </div>
+      <div id="alertStatus" class="bs-status">告警未测试</div>
+      <div class="bs-grid" style="grid-template-columns:repeat(3,minmax(120px,1fr));margin-top:14px;">
+        <div class="bs-status"><div class="bs-tip">当前活动故障</div><strong id="alertActive">0</strong></div>
+        <div class="bs-status"><div class="bs-tip">历史失败总数</div><strong id="alertFailedTotal">0</strong></div>
+        <div class="bs-status"><div class="bs-tip">最近失败时间</div><strong id="alertLatestTime">暂无</strong></div>
+      </div>
+      <div class="bs-status" id="alertLatestDetail" style="margin-top:10px;">暂无失败详情</div>
+    </div>
+
+    <div class="bs-card" id="backupHistory">
+      <div class="bs-title">6. 备份历史记录</div>
+      <div class="bs-grid" style="grid-template-columns:repeat(4,minmax(100px,1fr));">
+        <div class="bs-status"><div class="bs-tip">总记录</div><strong id="historyTotal">0</strong></div>
+        <div class="bs-status"><div class="bs-tip">成功</div><strong id="historySuccess">0</strong></div>
+        <div class="bs-status"><div class="bs-tip">失败</div><strong id="historyFailed">0</strong></div>
+        <div class="bs-status"><div class="bs-tip">运行中</div><strong id="historyRunning">0</strong></div>
+      </div>
+      <div class="bs-actions" style="align-items:center;">
+        <select id="historyFilter" onchange="bsHistoryFilterChanged()" style="height:34px;border:1px solid #ddd;border-radius:4px;padding:4px 8px;">
+          <option value="all">全部记录</option>
+          <option value="website">网站记录</option>
+          <option value="database">数据库记录</option>
+          <option value="failed">失败记录</option>
+        </select>
+        <button class="bs-btn secondary" type="button" onclick="bsRefreshHistory(this)">刷新历史</button>
+        <span class="bs-tip" id="historyStatus">每页 20 条记录</span>
+      </div>
+      <div id="historyTable" style="overflow-x:auto;margin-top:12px;">正在读取历史记录…</div>
+    </div>
+
+    <div class="bs-card"><div class="bs-title">运行结果 / 日志</div><div id="result" class="bs-status">等待操作</div><div class="bs-actions"><button class="bs-btn secondary" onclick="bsLogs()">刷新日志</button></div></div>
+    <div class="bs-card"><div class="bs-title">当前版本说明</div><div class="bs-tip">此开发版已包含 FTPS 连接、完整压缩/导出、上传及回读校验核心，以及网站/数据库独立每日或每周计划。保留策略管理、恢复向导和跨版本宝塔兼容性验证尚未完成，不要未经测试直接用于生产。严格校验会额外下载整个备份文件，增加网络流量与耗时。</div></div>
+  </div>
+</div>
+<script type="text/javascript">
+var BS='btsafebackup'; var bsData={};
+function bsShow(msg,kind){var el=$('#result');el.removeClass('ok err wait').addClass(kind||'').text(msg||'操作完成');}
+function bsReq(fn,data,cb,button,statusTarget){
+    if(button)$(button).prop('disabled',true);
+    function show(msg,kind){
+        if(statusTarget){
+            $(statusTarget).removeClass('ok err wait').addClass(kind||'').text(msg||'操作完成');
+        }else{
+            bsShow(msg,kind);
+        }
+    }
+    show('正在请求：'+fn+' …','wait');
+    $.ajax({
+        type:'POST',
+        url:'/plugin?action=a&s='+fn+'&name='+BS,
+        data:data||{},
+        dataType:'json',
+        timeout:360000,
+        success:function(r){
+            if(typeof r==='string'){
+                try{r=JSON.parse(r)}
+                catch(e){show('服务器返回的不是有效 JSON：'+r,'err');return;}
+            }
+            if(!r||typeof r!=='object'){
+                show('服务器返回内容为空或格式错误','err');
+                return;
+            }
+            if(cb)cb(r);
+            else show(r.msg||JSON.stringify(r),r.status?'ok':'err');
+        },
+        error:function(e){
+            var msg='请求失败';
+            if(e.status)msg+='（HTTP '+e.status+'）';
+            msg+='：'+(e.responseText||e.statusText||'未知网络错误');
+            show(msg,'err');
+        },
+        complete:function(){
+            if(button)$(button).prop('disabled',false);
+        }
+    });
+}
+
+var bsServerClockTimer=null;
+var bsServerClockBase=null;
+
+function bsUpdateServerTime(info){
+    if(!info || typeof info.epoch!=='number'){
+        $('#serverClock').text('读取失败');
+        return;
+    }
+    bsServerClockBase={
+        epoch:info.epoch,
+        client:Date.now(),
+        offset:info.offset_seconds||0
+    };
+    $('#serverTimezone').text((info.timezone_name||info.timezone||'未知')+' ('+(info.timezone||'')+')');
+    var off=info.utc_offset||'';
+    if(off.length===5) off=off.slice(0,3)+':'+off.slice(3);
+    $('#serverOffset').text('UTC'+off);
+    $('#serverNTP').text(info.ntp_synced===true?'已同步':(info.ntp_synced===false?'未同步':'状态未知'));
+    if(bsServerClockTimer) clearInterval(bsServerClockTimer);
+    function tick(){
+        if(!bsServerClockBase) return;
+        var seconds=bsServerClockBase.epoch+
+            Math.floor((Date.now()-bsServerClockBase.client)/1000);
+        var d=new Date((seconds+bsServerClockBase.offset)*1000);
+        function pad(n){return String(n).padStart(2,'0');}
+        $('#serverClock').text(pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds()));
+        $('#serverDate').text(d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()));
+        var u=new Date(seconds*1000);
+        $('#serverUTC').text(u.getUTCFullYear()+'-'+pad(u.getUTCMonth()+1)+'-'+pad(u.getUTCDate())+' '+pad(u.getUTCHours())+':'+pad(u.getUTCMinutes())+':'+pad(u.getUTCSeconds()));
+    }
+    tick();
+    bsServerClockTimer=setInterval(tick,1000);
+}
+
+function bsLoad(){bsReq('index',{},function(r){bsData=r||{};var c=r.config||{},f=c.ftps||{},w=c.website||{},d=c.database||{};bsUpdateServerTime(r.server_time);
+ var al=c.alerts||{},tg=c.telegram||{},ms=c.monitor_sync||{};
+ $('#monitor_sync_enabled').prop('checked',!!ms.enabled);
+ $('#monitor_hub_url').val(ms.hub_url||'');
+ $('#monitor_backup_token').val('');
+ $('#monitorSyncStatus').text(ms.enabled?'Monitor Hub 同步已启用；Token 已保存（不会回显）':(ms.token_saved?'同步未启用；Token 已保存':'同步尚未配置'));
+ $('#alerts_enabled').prop('checked',!!al.enabled);
+ $('#telegram_bot_token').val('');
+ $('#telegram_chat_id').val(tg.chat_id||'');
+ $('#telegramConfigStatus').text(tg.configured?'Bot Token 已配置（不会显示原 Token）':'Telegram 尚未配置');
+ $('#host').val(f.host||'');$('#port').val(f.port||21);$('#username').val(f.username||'');$('#password').val('');$('#remote_dir').val(f.remote_dir||'/btsafebackup');$('#verify').val(f.strict_download_verify===false?'0':'1');$('#cert_sha256').val(f.cert_sha256||'');
+ $('#site_enabled').prop('checked',!!w.enabled);$('#site_format').val(w.format||'zip');$('#db_enabled').prop('checked',!!d.enabled);$('#db_gzip').prop('checked',d.gzip!==false);var sc=c.schedule||{},sw=sc.website||{},sd=sc.database||{};$('#site_schedule_enabled').prop('checked',!!sw.enabled);$('#site_frequency').val(sw.frequency||'daily');$('#site_time').val(sw.time||'03:00');$('#site_weekday').val(String(sw.weekday||0));$('#db_schedule_enabled').prop('checked',!!sd.enabled);$('#db_frequency').val(sd.frequency||'daily');$('#db_time').val(sd.time||'04:00');$('#db_weekday').val(String(sd.weekday||0));
+ var sites=r.sites||[], chosen=(w.items||[]).map(x=>String(x.path));$('#sites').html(sites.map(x=>'<label class="bs-item"><input type="checkbox" class="bs-site" data-id="'+x.id+'" data-name="'+bsEsc(x.name)+'" data-path="'+bsEsc(x.path)+'" '+(chosen.indexOf(String(x.path))>=0?'checked':'')+'> '+bsEsc(x.name)+' <small>'+bsEsc(x.path)+'</small></label>').join('')||'没有读取到网站');
+ var dbs=r.databases||[], names=(d.items||[]).map(x=>x.name);$('#databases').html(dbs.map(x=>'<label class="bs-item"><input type="checkbox" class="bs-db" data-id="'+x.id+'" '+(names.indexOf(x.name)>=0?'checked':'')+'> '+bsEsc(x.name)+'</label>').join('')||'没有读取到数据库');
+ bsRenderHistory(r.history);
+ },null);}
+function bsEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function bsBuild(){var old=bsData.config||{}, f=old.ftps||{};return {ftps:{host:$('#host').val().trim(),port:parseInt($('#port').val(),10)||21,mode:'explicit',username:$('#username').val().trim(),password:$('#password').val()||'******',remote_dir:$('#remote_dir').val().trim(),passive:true,verify_tls:true,cert_sha256:$('#cert_sha256').val().trim(),timeout:30,strict_download_verify:$('#verify').val()==='1'},website:{enabled:$('#site_enabled').prop('checked'),format:$('#site_format').val(),exclude:(old.website||{}).exclude||[],items:$('.bs-site:checked').map(function(){return {id:$(this).data('id'),name:$(this).data('name'),path:$(this).data('path')};}).get()},database:{enabled:$('#db_enabled').prop('checked'),gzip:$('#db_gzip').prop('checked'),mysqldump:(old.database||{}).mysqldump||'mysqldump',items:$('.bs-db:checked').map(function(){return {id:$(this).data('id')};}).get()},schedule:{website:{enabled:$('#site_schedule_enabled').prop('checked'),frequency:$('#site_frequency').val(),time:$('#site_time').val(),weekday:parseInt($('#site_weekday').val(),10)},database:{enabled:$('#db_schedule_enabled').prop('checked'),frequency:$('#db_frequency').val(),time:$('#db_time').val(),weekday:parseInt($('#db_weekday').val(),10)}},retention:old.retention||{enabled:false,keep:7},alerts:{enabled:$('#alerts_enabled').prop('checked')},monitor_sync:{enabled:$('#monitor_sync_enabled').prop('checked'),hub_url:$('#monitor_hub_url').val().trim(),token:$('#monitor_backup_token').val()||((old.monitor_sync||{}).token||'')}};}
+function bsSave(done,statusTarget,button){
+    var c=bsBuild();
+    statusTarget=statusTarget||'#ftpsStatus';
+    button=button||'#btnSave';
+
+    if(!c.ftps.cert_sha256){
+        $(statusTarget).removeClass('ok wait').addClass('err').text('请先获取服务器证书指纹，并通过可信渠道核对后填写。');
+        return;
+    }
+
+    bsReq('save_config',{config:JSON.stringify(c)},function(r){
+        if(r.status){
+            bsData.config=c;
+            if(c.monitor_sync){c.monitor_sync.token='******';$('#monitor_backup_token').val('');$('#monitorSyncStatus').text(c.monitor_sync.enabled?'Monitor Hub 同步已启用；Token 已保存（不会显示原 Token）':'同步未启用；配置已保存');}
+            if(done){done();}
+            else{
+                $(statusTarget).removeClass('err wait').addClass('ok').text(r.msg||'配置已保存');
+            }
+        }else{
+            $(statusTarget).removeClass('ok wait').addClass('err').text(r.msg||JSON.stringify(r));
+        }
+    },button,statusTarget);
+}
+function bsGetFingerprint(){
+    var host=$('#host').val().trim();
+    var port=parseInt($('#port').val(),10)||21;
+
+    if(!host){
+        $('#ftpsStatus').removeClass('ok wait').addClass('err').text('请先填写 FTPS 服务器地址。');
+        return;
+    }
+
+    bsReq('get_ftps_fingerprint',{host:host,port:port},function(r){
+        if(r.status&&r.fingerprint){
+            $('#cert_sha256').val(r.fingerprint);
+            $('#ftpsStatus').removeClass('err wait').addClass('ok').text(r.msg+'\nSHA-256：'+r.fingerprint);
+        }else{
+            $('#ftpsStatus').removeClass('ok wait').addClass('err').text(r.msg||'获取证书指纹失败');
+        }
+    },'#btnFingerprint','#ftpsStatus');
+}
+function bsTest(){
+    bsSave(function(){
+        bsReq('test_ftps',{},function(r){
+            $('#ftpsStatus').removeClass('wait ok err').addClass(r.status?'ok':'err').text(r.msg||JSON.stringify(r));
+        },'#btnTest','#ftpsStatus');
+    },'#ftpsStatus','#btnTest');
+}
+function bsSaveAlertConfig(done){
+    var telegramPayload={
+        telegram:{
+            bot_token:$('#telegram_bot_token').val(),
+            chat_id:$('#telegram_chat_id').val().trim()
+        }
+    };
+
+    bsReq('save_telegram_config',{
+        config:JSON.stringify(telegramPayload)
+    },function(tg){
+        if(!tg.status){
+            $('#alertStatus').removeClass('ok wait').addClass('err')
+                .text(tg.msg||'Telegram 配置保存失败');
+            return;
+        }
+
+        // Token 已交给服务器保存，清空浏览器输入框，不保留在页面中。
+        $('#telegram_bot_token').val('');
+
+        bsReq('save_alert_config',{
+            config:JSON.stringify({
+                alerts:{
+                    enabled:$('#alerts_enabled').prop('checked')
+                }
+            })
+        },function(r){
+            if(r.status){
+                $('#telegramConfigStatus').text('Telegram 配置已保存（Token 不回显）');
+                if(done)done();
+                else $('#alertStatus').removeClass('err wait').addClass('ok')
+                    .text(r.msg||'Telegram 告警设置已保存');
+            }else{
+                $('#alertStatus').removeClass('ok wait').addClass('err')
+                    .text(r.msg||'告警开关保存失败；Telegram 凭据已单独保存');
+            }
+        },null,'#alertStatus');
+    },null,'#alertStatus');
+}
+
+function bsSaveAlert(){
+    bsSaveAlertConfig();
+}
+
+function bsTestAlert(){
+    bsSaveAlertConfig(function(){
+        bsReq('test_telegram',{},function(r){
+            $('#alertStatus').removeClass('wait ok err')
+                .addClass(r.status?'ok':'err')
+                .text(r.msg||(r.status?'Telegram 测试消息发送成功':'Telegram 测试消息发送失败'));
+        },'#btnTestAlert','#alertStatus');
+    });
+}
+
+function bsRun(t,button){
+    var isWebsite=t==='website';
+    var target=isWebsite?'#websiteStatus':'#databaseStatus';
+    var fn=isWebsite?'run_website':'run_database';
+
+    bsSave(function(){
+        bsReq(fn,{},function(r){
+            $(target).removeClass('wait ok err').addClass(r.status?'ok':'err').text(r.msg||JSON.stringify(r));
+        },button,target);
+    },target,button);
+}
+
+function bsHistorySize(n){
+    n=Number(n||0);
+    if(n<1024)return n+' B';
+    if(n<1024*1024)return (n/1024).toFixed(1)+' KB';
+    if(n<1024*1024*1024)return (n/1024/1024).toFixed(2)+' MB';
+    return (n/1024/1024/1024).toFixed(2)+' GB';
+}
+var bsHistoryPageNumber = 1;
+var bsHistoryPageSize = 20;
+var bsHistoryTotalPages = 1;
+
+function bsRenderHistory(r){
+    r=r||{};
+    if(!r.status){
+        $('#historyStatus').text(r.msg||'历史记录读取失败');
+        $('#historyTable').text(r.msg||'历史记录读取失败');
+        return;
+    }
+
+    var s=r.stats||{}, rows=r.data||[];
+
+    $('#historyTotal').text(s.total||0);
+    $('#historySuccess').text(s.success||0);
+    $('#historyFailed').text(s.failed||0);
+    $('#historyRunning').text(s.running||0);
+
+    var a=r.alert_summary||{};
+    $('#alertActive').text(a.active||0);
+    $('#alertFailedTotal').text(a.failed_total||0);
+    var latest=a.latest_failed;
+    if(latest){
+        $('#alertLatestTime').text(latest.finished_at||latest.started_at||'未知');
+        var latestCategory=latest.category==='website'?'网站':(latest.category==='database'?'数据库':(latest.category||'未知'));
+        $('#alertLatestDetail').text('最近失败：'+latestCategory+' / '+(latest.object_name||'未知对象')+'；错误：'+(latest.error||'无错误详情'));
+    }else{
+        $('#alertLatestTime').text('暂无');
+        $('#alertLatestDetail').text('暂无失败详情');
+    }
+
+    bsHistoryPageNumber=Number(r.page||1);
+    bsHistoryPageSize=Number(r.page_size||20);
+    bsHistoryTotalPages=Number(r.total_pages||1);
+
+    var filteredTotal=Number(r.filtered_total||0);
+
+    if(!rows.length){
+        $('#historyTable').html('<div class="bs-tip">暂无符合条件的历史记录</div>');
+    }else{
+        var out='<table style="width:100%;min-width:900px;border-collapse:collapse;">';
+        out+='<thead><tr style="background:#f6f8fa;text-align:left;">';
+
+        ['开始时间','类型','备份对象','文件名','大小','来源','状态','校验','通知状态','详情'].forEach(function(x){
+            out+='<th style="padding:9px;border-bottom:1px solid #ddd;white-space:nowrap;">'+x+'</th>';
+        });
+
+        out+='</tr></thead><tbody>';
+
+        rows.forEach(function(x){
+            var category=x.category==='website'?'网站':(x.category==='database'?'数据库':bsEsc(x.category));
+            var source=x.source==='cron'?'计划任务':'手动';
+            var status=x.status==='success'?'成功':(x.status==='failed'?'失败':(x.status==='running'?'运行中':bsEsc(x.status)));
+            var verify=x.verify_status==='verified'?'已校验':(x.verify_status==='failed'?'校验失败':(x.verify_status==='not_available'?'未回读':'—'));
+            var color=x.status==='success'?'#176b2c':(x.status==='failed'?'#a12626':'#805600');
+            var detail='';
+
+            if(x.error){
+                detail='<details><summary style="cursor:pointer;color:#a12626;">查看错误</summary><div style="white-space:pre-wrap;word-break:break-all;max-width:300px;">'+bsEsc(x.error)+'</div></details>';
+            }else if(x.sha256){
+                detail='<details><summary style="cursor:pointer;">SHA-256</summary><code style="word-break:break-all;">'+bsEsc(x.sha256)+'</code></details>';
+            }else{
+                detail='—';
+            }
+
+            var noticeMap={pending:'待发送',sent:'发送成功',failed:'发送失败',disabled:'已关闭',suppressed:'已合并',not_required:'不需要通知'};
+            var notice=noticeMap[x.notification_status]||'—';
+            var noticeColor=x.notification_status==='sent'?'#176b2c':(x.notification_status==='failed'?'#a12626':'#666');
+            var filename=x.filename?bsEsc(x.filename):'—';
+            var started=bsEsc(x.started_at||'');
+
+            out+='<tr>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;white-space:nowrap;">'+started+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;">'+category+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;">'+bsEsc(x.object_name||'')+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;word-break:break-all;">'+filename+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;white-space:nowrap;">'+(x.size==null?'—':bsHistorySize(x.size))+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;white-space:nowrap;">'+source+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;color:'+color+';font-weight:600;">'+status+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;white-space:nowrap;">'+verify+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;white-space:nowrap;color:'+noticeColor+';">'+notice+'</td>';
+            out+='<td style="padding:9px;border-bottom:1px solid #eee;">'+detail+'</td>';
+            out+='</tr>';
+        });
+
+        out+='</tbody></table>';
+        $('#historyTable').html(out);
+    }
+
+    var pageHtml='<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;">';
+    pageHtml+='<span class="bs-tip">第 '+bsHistoryPageNumber+' / '+bsHistoryTotalPages+' 页，共 '+filteredTotal+' 条符合条件的记录</span>';
+    pageHtml+='<div class="bs-actions" style="margin-top:0;">';
+    pageHtml+='<button class="bs-btn secondary" type="button" '+(bsHistoryPageNumber<=1?'disabled':'')+' onclick="bsHistoryPage(-1)">上一页</button>';
+    pageHtml+='<button class="bs-btn secondary" type="button" '+(bsHistoryPageNumber>=bsHistoryTotalPages?'disabled':'')+' onclick="bsHistoryPage(1)">下一页</button>';
+    pageHtml+='</div></div>';
+
+    $('#historyTable').append(pageHtml);
+    $('#historyStatus').text('当前显示 '+rows.length+' 条，每页 '+bsHistoryPageSize+' 条');
+}
+
+function bsLoadHistory(page){
+    var category=$('#historyFilter').val()||'all';
+    bsReq('get_history',{
+        page:page||1,
+        page_size:20,
+        category:category
+    },function(r){
+        bsRenderHistory(r);
+    },null,'#historyStatus');
+}
+
+function bsHistoryPage(delta){
+    var next=bsHistoryPageNumber+delta;
+    if(next<1||next>bsHistoryTotalPages)return;
+    bsLoadHistory(next);
+}
+
+function bsHistoryFilterChanged(){
+    bsLoadHistory(1);
+}
+
+function bsRefreshHistory(button){
+    var category=$('#historyFilter').val()||'all';
+    bsReq('get_history',{
+        page:bsHistoryPageNumber||1,
+        page_size:20,
+        category:category
+    },function(r){
+        bsRenderHistory(r);
+    },button,'#historyStatus');
+}
+
+function bsLogs(){
+    bsReq('get_logs',{limit:100},function(r){
+        bsShow((r.data||[]).join('\n')||r.msg||'暂无日志',r.status?'ok':'err');
+    });
+}
+$(function(){bsLoad();});
+</script>

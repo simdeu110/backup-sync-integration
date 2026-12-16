@@ -1,0 +1,202 @@
+{
+  "name": "字景 · Glyphscape",
+  "short": "inkpond",
+  "description": "Monitor 字符场景主题：锦鲤/幽灵双场景、点阵地球仪、三网延迟与双币折算。",
+  "version": "1.2.30",
+  "author": "Ethan2258",
+  "url": "https://github.com/Ethan2258/monitor-theme-Glyphscape",
+  "config": [
+    {
+      "key": "notice",
+      "type": "text",
+      "label": "公告",
+      "default": "",
+      "help": "显示在首页顶部，留空不显示"
+    },
+    {
+      "key": "show_summary",
+      "type": "boolean",
+      "label": "显示总览",
+      "default": true,
+      "help": "页首总览：在线数、实时网速、今日流量、月均支出、剩余价值、最近到期"
+    },
+    {
+      "key": "show_globe",
+      "type": "boolean",
+      "label": "显示地球仪",
+      "default": true,
+      "help": "页首的点阵地球仪和地区标签，点击可按地区筛选节点"
+    },
+    {
+      "key": "show_toolbar",
+      "type": "boolean",
+      "label": "显示搜索与排序",
+      "default": true,
+      "help": "节点列表上方右侧的搜索框和排序方式"
+    },
+    {
+      "key": "color_mode",
+      "type": "select",
+      "label": "默认配色",
+      "default": "auto",
+      "help": "访客自己切换过之后，以他的选择为准",
+      "options": [
+        {
+          "value": "auto",
+          "label": "跟随系统"
+        },
+        {
+          "value": "light",
+          "label": "浅色（暖纸 / 阴天）"
+        },
+        {
+          "value": "dark",
+          "label": "深色（暖墨 / 长夜）"
+        }
+      ]
+    },
+    {
+      "key": "footer",
+      "type": "string",
+      "label": "页脚文字",
+      "default": "",
+      "help": "显示在页面底部，留空不显示"
+    },
+    {
+      "type": "title",
+      "label": "价格"
+    },
+    {
+      "key": "show_price",
+      "type": "boolean",
+      "label": "显示价格",
+      "default": true,
+      "help": "节点卡片和详情页上的价格、付款周期和剩余价值"
+    },
+    {
+      "key": "show_cost",
+      "type": "boolean",
+      "label": "显示月均支出",
+      "default": true,
+      "help": "总览里按月折算的支出合计和剩余价值合计"
+    },
+    {
+      "key": "primary_currency",
+      "type": "select",
+      "label": "主要货币",
+      "default": "CNY",
+      "help": "合计和剩余价值以它为主，另一种写在旁边",
+      "options": [
+        {
+          "value": "CNY",
+          "label": "人民币"
+        },
+        {
+          "value": "USD",
+          "label": "美元"
+        }
+      ]
+    },
+    {
+      "key": "live_rates",
+      "type": "boolean",
+      "label": "实时汇率",
+      "default": true,
+      "help": "访客浏览器每天自动取最新汇率（同时问 Cloudflare、jsDelivr、欧洲央行三个公开源，取日期最新的）；关掉则用主题内置的参考汇率，页面不向第三方发请求"
+    },
+    {
+      "type": "title",
+      "label": "延迟"
+    },
+    {
+      "key": "show_ping",
+      "type": "boolean",
+      "label": "显示三网延迟",
+      "default": true,
+      "help": "节点卡片底部和详情页显示各探测点的延迟：当前值、最近一段时间的色块（绿 <100 ms、黄 100–250 ms、红 ≥250 ms 或超时）和丢包率。需要在 hub 里配置延迟探测"
+    },
+    {
+      "key": "ping_probes",
+      "type": "string",
+      "label": "显示的探测点",
+      "default": "",
+      "help": "按名称填写，用逗号分隔，例如：电信,联通,移动。留空则自动选电信、联通、移动，没有时取前三个"
+    },
+    {
+      "key": "ping_hours",
+      "type": "select",
+      "label": "色块时间范围",
+      "default": "1",
+      "help": "卡片上色块条覆盖的时间",
+      "options": [
+        {
+          "value": "1",
+          "label": "最近 1 小时"
+        },
+        {
+          "value": "6",
+          "label": "最近 6 小时"
+        },
+        {
+          "value": "24",
+          "label": "最近 24 小时"
+        }
+      ]
+    },
+    {
+      "type": "title",
+      "label": "背景场景"
+    },
+    {
+      "key": "pond",
+      "type": "boolean",
+      "label": "显示背景场景",
+      "default": true,
+      "help": "页首的字符场景。访客也可以在页头自己切换或收起"
+    },
+    {
+      "key": "scene",
+      "type": "select",
+      "label": "默认场景",
+      "default": "pond",
+      "help": "锦鲤池塘配暖纸暖墨，幽灵鬼域配灰绿的阴天与长夜。访客自己选过之后，以他的选择为准",
+      "options": [
+        {
+          "value": "pond",
+          "label": "锦鲤池塘"
+        },
+        {
+          "value": "wraith",
+          "label": "幽灵鬼域"
+        }
+      ]
+    },
+    {
+      "key": "pond_feed",
+      "type": "boolean",
+      "label": "允许投喂",
+      "default": true,
+      "help": "锦鲤池塘里，点击空白水面撒鱼食"
+    },
+    {
+      "key": "pond_fish",
+      "type": "select",
+      "label": "锦鲤数量",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "按窗口大小"
+        },
+        {
+          "value": "few",
+          "label": "少"
+        },
+        {
+          "value": "many",
+          "label": "多"
+        }
+      ]
+    }
+  ]
+}
