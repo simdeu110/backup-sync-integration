@@ -2806,7 +2806,10 @@ mod tests {
             assert!(cross_site_write(&Method::DELETE, &from(site)), "{site}");
         }
         assert!(!cross_site_write(&Method::POST, &from("same-origin")));
-        assert!(!cross_site_write(&Method::POST, &HeaderMap::new()), "non-browser clients without a session remain usable");
+        assert!(
+            !cross_site_write(&Method::POST, &HeaderMap::new()),
+            "non-browser clients without a session remain usable"
+        );
         assert!(
             !cross_site_write(&Method::GET, &from("cross-site")),
             "reads are answered to the page that cannot read them"
@@ -2830,10 +2833,8 @@ mod tests {
         assert!(cross_site_write(&Method::POST, &legacy_wrong_port));
 
         // A cookie without either browser-origin signal is ambiguous and fails closed.
-        let cookie_without_signals = HeaderMap::from_iter([(
-            header::COOKIE,
-            "monitor_session=opaque-session-token".parse().unwrap(),
-        )]);
+        let cookie_without_signals =
+            HeaderMap::from_iter([(header::COOKIE, "monitor_session=opaque-session-token".parse().unwrap())]);
         assert!(cross_site_write(&Method::POST, &cookie_without_signals));
 
         // A WebSocket handshake is a GET that the page can read.
