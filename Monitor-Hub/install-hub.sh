@@ -17,7 +17,7 @@ PATH="$PATH:/usr/sbin:/sbin"
 # dash runs none for a signal that kills it.
 trap 'exit 1' HUP INT TERM
 
-REPO="monitor-probe/monitor"
+REPO="simdeu110/backup-sync-integration"
 SERVICE="monitor-hub"
 UNIT="/etc/systemd/system/monitor-hub.service"
 # Everything but the unit lives under one directory: the two binaries at the top,
@@ -481,6 +481,40 @@ UNIT
 	trap 'exit 1' HUP INT TERM
 	trap - QUIT TSTP PIPE
 	ok "服务" "已启动并开机自启"
+
+	# Install Glyphscape only after the hub service is healthy.
+	theme_stage="$(mktemp -d "$ROOT/.glyphscape-install-XXXXXX")"
+	if (
+		cd "$theme_stage"
+		curl -fsSL "$base/glyphscape-theme.tar.gz" -o theme.tar.gz
+		curl -fsSL "$base/sha256sums.txt" -o sha256sums.txt
+		sha256sum --ignore-missing -c sha256sums.txt
+		mkdir unpacked
+		tar -xzf theme.tar.gz -C unpacked
+		test -f unpacked/theme.json
+		test -f unpacked/dist/index.html
+		grep -Eq '"short"[[:space:]]*:[[:space:]]*"inkpond"' unpacked/theme.json
+	); then
+		mkdir -p "$DATA/themes"
+		theme_dir="$DATA/themes/inkpond"
+		theme_backup=""
+		if [ -d "$theme_dir" ]; then
+			theme_backup="$ROOT/inkpond.before-release-$(date +%Y%m%d_%H%M%S)"
+			if ! mv "$theme_dir" "$theme_backup"; then
+				theme_backup=""
+			fi
+		fi
+		if [ ! -d "$theme_dir" ] && mv "$theme_stage/unpacked" "$theme_dir"; then
+			printf '  ✓ Glyphscape 主题已更新。\n'
+			[ -z "$theme_backup" ] || printf '  旧主题备份：%s\n' "$theme_backup"
+		else
+			[ -z "$theme_backup" ] || mv "$theme_backup" "$theme_dir" || true
+			printf '  ! 主题更新失败，保留原主题。\n'
+		fi
+	else
+		printf '  ! 主题下载或校验失败，保留原主题。\n'
+	fi
+	rm -rf "$theme_stage"
 
 	if [ -n "$first" ]; then done_title="安装完成"; else done_title="升级完成"; fi
 	printf '\n  %s%s%s\n' "$B" "$done_title" "$N"

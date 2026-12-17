@@ -3,21 +3,16 @@ name: Integration Build
 on:
   push:
     branches: [main]
-    paths:
-      - 'Monitor-Hub/**'
-      - 'Glyphscape/**'
-      - 'Bt-Safe-Backup/**'
-      - '.github/workflows/integration-build.yml'
+    tags: ['v*']
   pull_request:
     paths:
       - 'Monitor-Hub/**'
       - 'Glyphscape/**'
-      - 'Bt-Safe-Backup/**'
       - '.github/workflows/integration-build.yml'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: integration-${{ github.ref }}
@@ -121,25 +116,19 @@ jobs:
             cp Glyphscape/theme.tar.gz.sha256 artifacts/glyphscape-theme.tar.gz.sha256
           fi
 
-      # Bt-Safe-Backup
-      - name: Check Bt-Safe-Backup Python source
-        run: |
-          python3 -m compileall -q Bt-Safe-Backup
-          python3 -m py_compile \
-            Bt-Safe-Backup/btsafebackup_main.py \
-            Bt-Safe-Backup/worker.py \
-            Bt-Safe-Backup/lib/core.py \
-            Bt-Safe-Backup/lib/monitor_sync.py
+      - name: Collect public installer
+        run: cp Monitor-Hub/install-hub.sh artifacts/install-hub.sh
 
-      - name: Check Bt-Safe-Backup installer syntax
-        run: bash -n Bt-Safe-Backup/install.sh
-
-      - name: Package Bt-Safe-Backup
+      - name: Build Linux ARM64 musl binary
+        working-directory: Monitor-Hub
         run: |
-          cd Bt-Safe-Backup
-          zip -qr ../artifacts/bt-safe-backup.zip . \
-            -x '*/__pycache__/*' '*.pyc' '*.pyo' \
-               'logs/*' 'config/*.json' 'config/*.ini'
+          rustup target add aarch64-unknown-linux-musl
+          cross build --release --locked --target aarch64-unknown-linux-musl
+
+      - name: Collect ARM64 binary
+        run: |
+          cp Monitor-Hub/target/aarch64-unknown-linux-musl/release/monitor-hub \
+            artifacts/monitor-hub-aarch64-unknown-linux-musl
 
       # Checksums and artifacts
       - name: Generate SHA256 checksums
@@ -147,8 +136,9 @@ jobs:
           cd artifacts
           sha256sum \
             monitor-hub-x86_64-unknown-linux-musl \
+            monitor-hub-aarch64-unknown-linux-musl \
             glyphscape-theme.tar.gz \
-            bt-safe-backup.zip > SHA256SUMS
+            install-hub.sh > sha256sums.txt
 
       - name: Upload all build artifacts
         uses: actions/upload-artifact@v7
@@ -157,3 +147,15 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/monitor-hub-x86_64-unknown-linux-musl
+            artifacts/monitor-hub-aarch64-unknown-linux-musl
+            artifacts/glyphscape-theme.tar.gz
+            artifacts/install-hub.sh
+            artifacts/sha256sums.txt
+          generate_release_notes: true
