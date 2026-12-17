@@ -46,7 +46,7 @@ jobs:
       # The toolchain comes from rust-toolchain.toml; cross builds with it.
       - run: rustup toolchain install && rustup target add ${{ matrix.target }}
 
-      - run: cargo install --locked cross
+      - run: cargo install --locked cross --version 0.2.5
       - run: cross build --release --locked --target ${{ matrix.target }}
 
       - run: cp "target/${{ matrix.target }}/release/monitor-hub" "monitor-hub-${{ matrix.target }}"

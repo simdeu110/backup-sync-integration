@@ -698,9 +698,25 @@ if [ -n "$SITE" ]; then
 	esac
 	rest="${SITE#https://}"
 	case "$rest" in
-	*/*) die "--site 后面不能带路径，只要 https://域名[:端口]：$SITE" ;;
 	*@*) die "--site 里不能带用户名：$SITE" ;;
+	*/*) die "--site 后面不能带路径，只要 https://域名[:端口]：$SITE" ;;
 	"["*) die "--site 必须是域名，不能是 IP 地址：$SITE" ;;
+	*[!A-Za-z0-9.:-]*) die "--site 含有不允许的字符，只能填写 https://域名[:端口]：$SITE" ;;
+	esac
+	# A port is optional, but if present it must be one decimal number in
+	# the TCP range. This also rejects empty, repeated, signed and non-numeric
+	# ports before SITE is interpolated into the systemd unit.
+	case "$rest" in
+	*:) die "--site 端口不能为空：$SITE" ;;
+	*:*:*) die "--site 只能包含一个端口分隔符：$SITE" ;;
+	*:*)
+		port="${rest#*:}"
+		case "$port" in
+		*[!0-9]*) die "--site 端口必须是数字：$SITE" ;;
+		esac
+		[ "${#port}" -le 5 ] || die "--site 端口必须在 1 到 65535 之间：$SITE"
+		[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "--site 端口必须在 1 到 65535 之间：$SITE"
+		;;
 	esac
 	# A port is permitted; what precedes it must be a name rather than an
 	# address.

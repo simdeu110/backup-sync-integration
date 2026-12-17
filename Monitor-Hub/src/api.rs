@@ -42,14 +42,52 @@ impl FromRequestParts<Shared> for Admin {
 /// Whether a page other than the panel sent this request. `SameSite=Lax` holds
 /// a cookie back from other *sites*, but a sibling subdomain of the hub's
 /// registrable domain is the same site: its script may send a request without a
-/// body (`no-cors`, no preflight) and the cookie goes along, which suffices for
-/// a token reset or a vacuum. Browsers name where a request came from in
-/// `Sec-Fetch-Site`; only `same-origin` is the panel itself. The header is
-/// absent from a client that is not a browser, from a browser too old to send
-/// it, and from every browser on a plain-http address other than loopback; the
-/// last two are not told apart from the panel.
+/// body (`no-cors`, no preflight) and the cookie goes along. Prefer the browser's
+/// Fetch Metadata signal; when it is unavailable, compare the browser-supplied
+/// Origin authority with Host. A session cookie without either signal is refused
+/// rather than treating an old browser as same-origin. Non-browser clients with
+/// no session cookie and no Origin remain usable for token-authenticated APIs.
+fn origin_matches_host(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let Some(host) = headers.get(header::HOST).and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let Ok(origin_url) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    if !matches!(origin_url.scheme(), "http" | "https")
+        || !origin_url.username().is_empty()
+        || origin_url.password().is_some()
+        || origin_url.path() != "/"
+        || origin_url.query().is_some()
+        || origin_url.fragment().is_some()
+    {
+        return false;
+    }
+    let Ok(host_url) = reqwest::Url::parse(&format!("{}://{host}", origin_url.scheme())) else {
+        return false;
+    };
+    host_url.path() == "/"
+        && host_url.query().is_none()
+        && host_url.fragment().is_none()
+        && host_url.username().is_empty()
+        && host_url.password().is_none()
+        && origin_url.host_str() == host_url.host_str()
+        && origin_url.port_or_known_default() == host_url.port_or_known_default()
+}
+
 fn from_other_origin(headers: &HeaderMap) -> bool {
-    headers.get("sec-fetch-site").is_some_and(|site| site != "same-origin")
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site != "same-origin";
+    }
+    if headers.contains_key(header::ORIGIN) {
+        return !origin_matches_host(headers);
+    }
+    // A browser session cookie without either browser-origin signal is
+    // ambiguous and must not be allowed to authorize a write.
+    current_session(headers).is_some()
 }
 
 fn cross_site_write(method: &Method, headers: &HeaderMap) -> bool {
@@ -2768,15 +2806,42 @@ mod tests {
             assert!(cross_site_write(&Method::DELETE, &from(site)), "{site}");
         }
         assert!(!cross_site_write(&Method::POST, &from("same-origin")));
-        assert!(!cross_site_write(&Method::POST, &HeaderMap::new()), "not a browser, or one too old to say");
+        assert!(!cross_site_write(&Method::POST, &HeaderMap::new()), "non-browser clients without a session remain usable");
         assert!(
             !cross_site_write(&Method::GET, &from("cross-site")),
             "reads are answered to the page that cannot read them"
         );
+
+        // Older browsers may omit Fetch Metadata but still send Origin.
+        let legacy_same_origin = HeaderMap::from_iter([
+            (header::ORIGIN, "https://monitor.example.com".parse().unwrap()),
+            (header::HOST, "monitor.example.com".parse().unwrap()),
+        ]);
+        let legacy_cross_origin = HeaderMap::from_iter([
+            (header::ORIGIN, "https://evil.example".parse().unwrap()),
+            (header::HOST, "monitor.example.com".parse().unwrap()),
+        ]);
+        let legacy_wrong_port = HeaderMap::from_iter([
+            (header::ORIGIN, "https://monitor.example.com:8443".parse().unwrap()),
+            (header::HOST, "monitor.example.com".parse().unwrap()),
+        ]);
+        assert!(!cross_site_write(&Method::POST, &legacy_same_origin));
+        assert!(cross_site_write(&Method::POST, &legacy_cross_origin));
+        assert!(cross_site_write(&Method::POST, &legacy_wrong_port));
+
+        // A cookie without either browser-origin signal is ambiguous and fails closed.
+        let cookie_without_signals = HeaderMap::from_iter([(
+            header::COOKIE,
+            "monitor_session=opaque-session-token".parse().unwrap(),
+        )]);
+        assert!(cross_site_write(&Method::POST, &cookie_without_signals));
+
         // A WebSocket handshake is a GET that the page can read.
         assert!(from_other_origin(&from("same-site")));
         assert!(!from_other_origin(&from("same-origin")));
         assert!(!from_other_origin(&HeaderMap::new()));
+        assert!(!from_other_origin(&legacy_same_origin));
+        assert!(from_other_origin(&legacy_cross_origin));
     }
 
     fn app() -> App {

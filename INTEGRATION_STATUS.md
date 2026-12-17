@@ -36,7 +36,16 @@ v1.6.0 的 GitHub Actions 工作流已成功完成：
 - Linux ARM64 musl 二进制二样代结果。
 - SHA256 校验文件生成、发布资产上传及 GitHub Release 创建。
 
-ARM64 构建使用 `Cross.toml` 配置的 `ghcr.io/cross-rs/aarch64-unknown-linux-musl:edge` 镜像。
+ARM64 构建固定使用 Cross CLI `0.2.5`，并在 `Cross.toml` 中锁定 `ghcr.io/cross-rs/aarch64-unknown-linux-musl:0.2.5` 的 SHA256 digest，避免 `edge` 标签变化影响重复构建。
+
+## 本次源码修订（尚未发布）
+
+- 集成构建工作流使用只读 `contents: read` 权限并关闭 checkout 凭据持久化；只有独立的标签发布任务拥有 `contents: write`。
+- 安装器对 `--site` 限制字符集，并验证端口格式及 1–65535 范围，避免不安全内容写入 systemd 单元。
+- CSRF 防护优先使用 `Sec-Fetch-Site`；缺失时回退到 `Origin` 与 `Host` 比对。带会话 Cookie、但缺少这两类来源信号的请求会被拒绝。旧浏览器/代理回退路径要求反向代理保留正确的 `Host`。
+- Cross CLI 固定为 `0.2.5`，ARM64 musl 镜像同时固定版本标签和镜像 digest。
+
+以上修订仅在源码副本中完成，尚未推送 GitHub，也未创建新 Release；需要通过 CI 完整构建后再发布。
 
 ## 仓库目录
 
