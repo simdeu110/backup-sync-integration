@@ -20,7 +20,7 @@ use chrono::{DateTime, NaiveDate, TimeZone, Timelike, Utc};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::api::{answer, Admin};
 use crate::recurring::Recurring;
@@ -35,6 +35,10 @@ pub struct Note {
     pub node: String,
     pub title: String,
     pub message: String,
+    /// Optional Telegram-specific content. Webhooks retain the original note.
+    pub telegram_node: Option<String>,
+    pub telegram_title: Option<String>,
+    pub telegram_message: Option<String>,
     /// Unix seconds, stamped when queued: delivery can trail the event by minutes
     /// while a channel is retried.
     pub time: i64,
@@ -328,9 +332,23 @@ async fn post(app: &App, channel: &Channel, note: &Note) -> Result<(), Failure> 
     let request = match channel {
         // Plain text: under a parse mode Telegram rejects a message whose node
         // name happens to contain markup.
-        Channel::Telegram { token, chat, text } => client()
-            .post(format!("https://api.telegram.org/bot{token}/sendMessage"))
-            .json(&json!({"chat_id": chat, "text": render(text, note, &site, app.db.hub_zone(), false)})),
+        Channel::Telegram { token, chat, text } => {
+            let mut telegram_note = note.clone();
+            if let Some(value) = &note.telegram_node {
+                telegram_note.node = value.clone();
+            }
+            if let Some(value) = &note.telegram_title {
+                telegram_note.title = value.clone();
+            }
+            if let Some(value) = &note.telegram_message {
+                telegram_note.message = value.clone();
+            }
+
+            client().post(format!("https://api.telegram.org/bot{token}/sendMessage")).json(&json!({
+                "chat_id": chat,
+                "text": render(text, &telegram_note, &site, app.db.hub_zone(), false)
+            }))
+        }
         Channel::Webhook { url, headers, body } => {
             // `insert` into one map: `RequestBuilder::header` and `HeaderMap::extend`
             // both append, which would send a configured Content-Type alongside the
@@ -358,6 +376,35 @@ async fn post(app: &App, channel: &Channel, note: &Note) -> Result<(), Failure> 
     })?;
     let status = response.status();
     if status.is_success() {
+        if matches!(channel, Channel::Telegram { .. }) {
+            let payload: Value = response.json().await.map_err(|e| Failure {
+                retry: true,
+                shown: "Telegram 返回了无法识别的响应".into(),
+                reason: format!("invalid Telegram response: {e}"),
+            })?;
+
+            if payload.get("ok").and_then(Value::as_bool) == Some(true) {
+                return Ok(());
+            }
+
+            let description = payload
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("Telegram API returned ok=false");
+
+            let code =
+                payload.get("error_code").and_then(Value::as_u64).unwrap_or(u64::from(status.as_u16()));
+
+            return Err(Failure {
+                retry: code == 429 || code >= 500,
+                shown: format!("Telegram 未接受消息：{}", description),
+                reason: format!(
+                    "Telegram API error {code}: {}",
+                    description.chars().take(300).collect::<String>()
+                ),
+            });
+        }
+
         return Ok(());
     }
     // The first chunk carries the reason (Telegram's `description`, Discord's
@@ -402,6 +449,15 @@ pub fn send(app: &App, mut note: Note) {
 pub async fn deliver(app: Shared, mut inbox: mpsc::Receiver<Note>) {
     while let Some(note) = inbox.recv().await {
         for channel in channels(&app) {
+            // Final-three-day renewable nodes use the dedicated per-node
+            // Telegram reminder; Webhooks still receive the original digest.
+            if matches!(&channel, Channel::Telegram { .. })
+                && note.event == "expiry"
+                && note.telegram_message.as_deref() == Some("")
+            {
+                continue;
+            }
+
             for attempt in 1..=ATTEMPTS {
                 match post(&app, &channel, &note).await {
                     Ok(()) => break,
@@ -475,12 +531,113 @@ pub fn renewed(app: &App, items: Vec<(&str, String)>) {
 /// is. The date is stored once sent, so a restart does not repeat it, and not
 /// while no channel is configured, so one configured later that day still
 /// receives the digest.
+/// Whether a billing cycle can be extended by the renewal confirmation flow.
+/// `once` and malformed or unbounded periods are deliberately excluded.
+fn renewable_cycle(cycle: &str) -> bool {
+    match cycle {
+        "monthly" | "quarterly" | "semiannual" | "yearly" | "biennial" | "triennial" => true,
+        value => value
+            .strip_suffix('m')
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| (1..=1200).contains(&n)),
+    }
+}
+
+/// Sends one Telegram renewal reminder per node, old expiry date and
+/// billing-local calendar day. Failed deliveries remain pending and are retried
+/// by the next housekeeping pass. Webhooks and other notification events are
+/// intentionally unaffected.
+pub async fn renewal_reminders(app: Shared, now: DateTime<Utc>) -> Result<()> {
+    // The existing setting disables both expiry reminders and renewal notices.
+    if number(&app, "notify_expiry") == 0 {
+        return Ok(());
+    }
+
+    let channel = channels(&app).into_iter().find(|c| matches!(c, &Channel::Telegram { .. }));
+    let Some(channel) = channel else {
+        return Ok(());
+    };
+
+    let hub = app.db.hub_zone();
+    let attempted_at = now.timestamp();
+
+    for node in app.db.nodes()? {
+        if !renewable_cycle(&node.billing_cycle) {
+            continue;
+        }
+
+        let Some(old_date) = node.expires_at.as_deref() else {
+            continue;
+        };
+        let Ok(expiry) = old_date.parse::<NaiveDate>() else {
+            continue;
+        };
+
+        let today = Zone::billing(&node.billing_timezone, &hub).date(now);
+        let days = (expiry - today).num_days();
+        if !(0..=3).contains(&days) {
+            continue;
+        }
+
+        let reminder_date = today.to_string();
+        if !app.db.renewal_telegram_should_send(node.id, old_date, &reminder_date, attempted_at)? {
+            continue;
+        }
+
+        let remaining = match days {
+            0 => "今天到期".to_owned(),
+            1 => "还剩 1 天".to_owned(),
+            n => format!("还剩 {n} 天"),
+        };
+
+        let note = Note {
+            event: "renewal",
+            node: node.name.clone(),
+            title: format!("🔔 {} 续费确认提醒", node.name),
+            message: format!(
+                "到期日：{old_date}\n{remaining}\n付款周期：{}\n请登录管理后台确认是否已经续费。",
+                node.billing_cycle
+            ),
+            telegram_node: None,
+            telegram_title: None,
+            telegram_message: None,
+            time: attempted_at,
+        };
+
+        match post(&app, &channel, &note).await {
+            Ok(()) => {
+                app.db.renewal_telegram_result(
+                    node.id,
+                    old_date,
+                    &reminder_date,
+                    Utc::now().timestamp(),
+                    "",
+                )?;
+                info!("Telegram renewal reminder delivered for node {}", node.name);
+            }
+            Err(failure) => {
+                warn!("Telegram renewal reminder for node {} remains pending: {}", node.name, failure.reason);
+                app.db.renewal_telegram_result(
+                    node.id,
+                    old_date,
+                    &reminder_date,
+                    Utc::now().timestamp(),
+                    &failure.reason,
+                )?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub fn expiry_digest(app: &App, now: DateTime<impl TimeZone>) -> Result<Option<Note>> {
     let now = now.with_timezone(&Utc);
     let days = number(app, "notify_expiry");
     let hub = app.db.hub_zone();
     let local = hub.local(now);
     let today = local.date_naive();
+
     if days == 0
         || local.hour() < 9
         || app.db.get("notify_expiry_sent") == Some(today.to_string())
@@ -488,29 +645,81 @@ pub fn expiry_digest(app: &App, now: DateTime<impl TimeZone>) -> Result<Option<N
     {
         return Ok(None);
     }
-    let mut soon: Vec<(NaiveDate, i64, String)> = app
-        .db
-        .nodes()?
-        .into_iter()
-        .filter_map(|n| {
-            let date = n.expires_at.as_deref()?.parse::<NaiveDate>().ok()?;
-            let left = (date - Zone::billing(&n.billing_timezone, &hub).date(now)).num_days();
-            (0..=days).contains(&left).then_some((date, left, n.name))
-        })
-        .collect();
+
+    let mut soon: Vec<(NaiveDate, i64, String)> = Vec::new();
+    let mut telegram_soon: Vec<(NaiveDate, i64, String)> = Vec::new();
+
+    for node in app.db.nodes()? {
+        let Some(raw_date) = node.expires_at.as_deref() else {
+            continue;
+        };
+        let Ok(date) = raw_date.parse::<NaiveDate>() else {
+            continue;
+        };
+
+        let left = (date - Zone::billing(&node.billing_timezone, &hub).date(now)).num_days();
+        if !(0..=days).contains(&left) {
+            continue;
+        }
+
+        let item = (date, left, node.name);
+
+        // Preserve the complete original digest for Webhooks.
+        soon.push(item.clone());
+
+        // Telegram receives the original digest except for renewable nodes
+        // in their final three days, which have dedicated daily reminders.
+        if !((0..=3).contains(&left) && renewable_cycle(&node.billing_cycle)) {
+            telegram_soon.push(item);
+        }
+    }
+
     soon.sort();
+    telegram_soon.sort();
+
     app.db.set("notify_expiry_sent", &today.to_string())?;
-    let items = soon
-        .iter()
-        .map(|(date, left, name)| {
-            let left = match *left {
-                0 => "今天到期".into(),
-                d => format!("还剩 {d} 天"),
-            };
-            (name.as_str(), format!("{date} {left}"))
-        })
-        .collect();
-    Ok(batch("expiry", "⏳", "即将到期", items))
+
+    let mut note = batch(
+        "expiry",
+        "⏳",
+        "即将到期",
+        soon.iter()
+            .map(|(date, left, name)| {
+                let detail =
+                    if *left == 0 { "今天到期".to_owned() } else { format!("还剩 {left} 天") };
+                (name.as_str(), format!("{date} {detail}"))
+            })
+            .collect(),
+    );
+
+    if let Some(note) = note.as_mut() {
+        let telegram_note = batch(
+            "expiry",
+            "⏳",
+            "即将到期",
+            telegram_soon
+                .iter()
+                .map(|(date, left, name)| {
+                    let detail =
+                        if *left == 0 { "今天到期".to_owned() } else { format!("还剩 {left} 天") };
+                    (name.as_str(), format!("{date} {detail}"))
+                })
+                .collect(),
+        );
+
+        if let Some(telegram_note) = telegram_note {
+            note.telegram_node = Some(telegram_note.node);
+            note.telegram_title = Some(telegram_note.title);
+            note.telegram_message = Some(telegram_note.message);
+        } else {
+            // Empty content means skip this digest on Telegram only.
+            note.telegram_node = Some(String::new());
+            note.telegram_title = Some(String::new());
+            note.telegram_message = Some(String::new());
+        }
+    }
+
+    Ok(note)
 }
 
 /// One alert for any number of nodes: a list in the message, the names in
@@ -583,6 +792,9 @@ pub async fn watch(app: Shared) {
             Err(e) => {
                 failures.failed(crate::db::error_code(&e), &e);
             }
+        }
+        if let Err(e) = renewal_reminders(app.clone(), Utc::now()).await {
+            warn!("renewal reminder sweep failed: {e:#}");
         }
     }
 }

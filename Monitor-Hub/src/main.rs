@@ -697,6 +697,8 @@ fn router(app: Shared) -> Router {
     Router::new()
         // Read paths; the public page reaches these unauthenticated.
         .route("/api/me", get(api::me))
+        .route("/api/renewal-reminders", get(api::renewal_reminders))
+        .route("/api/renewal-reminders/{id}/confirm", post(api::confirm_renewal))
         .route("/api/nodes", get(api::nodes))
         .route("/api/nodes/{id}/metrics", get(api::metrics))
         .route("/api/ws", get(api::live_ws))

@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::RuntimeFlavor;
 use tracing::{info, warn};
@@ -275,6 +275,30 @@ CREATE TABLE IF NOT EXISTS backup_history (
 CREATE INDEX IF NOT EXISTS idx_backup_history_node_finished
   ON backup_history(node_id, finished_at DESC);
 
+
+CREATE TABLE IF NOT EXISTS renewal_history (
+    id INTEGER PRIMARY KEY,
+    node_id INTEGER NOT NULL,
+    node_name TEXT NOT NULL,
+    old_expires_at TEXT NOT NULL,
+    new_expires_at TEXT NOT NULL,
+    renewed_at INTEGER NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('manual', 'online_auto')),
+    result TEXT NOT NULL DEFAULT 'success',
+    UNIQUE (node_id, old_expires_at)
+);
+CREATE TABLE IF NOT EXISTS renewal_telegram_state (
+    node_id INTEGER NOT NULL,
+    old_expires_at TEXT NOT NULL,
+    reminder_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'sent')),
+    last_attempt_at INTEGER NOT NULL DEFAULT 0,
+    sent_at INTEGER,
+    last_error TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (node_id, old_expires_at, reminder_date)
+);
+
 "#;
 
 /// Schema revision this build expects, stamped into `PRAGMA user_version`.
@@ -291,7 +315,7 @@ CREATE INDEX IF NOT EXISTS idx_backup_history_node_finished
 /// cannot: `open` runs `SCHEMA` before migrating, and on an older file the
 /// column is not there yet. `an_upgraded_release_matches_a_fresh_database`
 /// holds every migration to these rules, starting from v1.0.0's schema.
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 18;
 
 /// Adds a column older databases lack. A duplicate column indicates the
 /// migration has already run; every other error must propagate.
@@ -520,6 +544,43 @@ fn migrate_to_16(conn: &Connection) -> Result<()> {
 ///
 /// Restoring a backup also arrives here: the copy carries its own version and
 /// requires the same migrations a restart would have run.
+
+fn migrate_to_17(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS renewal_history (
+            id INTEGER PRIMARY KEY,
+            node_id INTEGER NOT NULL,
+            node_name TEXT NOT NULL,
+            old_expires_at TEXT NOT NULL,
+            new_expires_at TEXT NOT NULL,
+            renewed_at INTEGER NOT NULL,
+            source TEXT NOT NULL CHECK (source IN ('manual', 'online_auto')),
+            result TEXT NOT NULL DEFAULT 'success',
+            UNIQUE (node_id, old_expires_at)
+        );
+        CREATE TABLE IF NOT EXISTS renewal_telegram_state (
+            node_id INTEGER NOT NULL,
+            old_expires_at TEXT NOT NULL,
+            reminder_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending'
+              CHECK (status IN ('pending', 'sent')),
+            last_attempt_at INTEGER NOT NULL DEFAULT 0,
+            sent_at INTEGER,
+            last_error TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (node_id, old_expires_at, reminder_date)
+        );
+    "#,
+    )?;
+    Ok(())
+}
+
+fn migrate_to_18(conn: &Connection) -> Result<()> {
+    // v17 的部分历史数据库缺少备份表；复用 v16 的 IF NOT EXISTS 建表迁移。
+    migrate_to_16(conn)?;
+    Ok(())
+}
+
 fn migrate(conn: &Connection, from: i64) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     if from < 1 {
@@ -570,13 +631,19 @@ fn migrate(conn: &Connection, from: i64) -> Result<()> {
     if from < 16 {
         migrate_to_16(&tx)?;
     }
+    if from < 17 {
+        migrate_to_17(&tx)?;
+    }
+    if from < 18 {
+        migrate_to_18(&tx)?;
+    }
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
     tx.commit()?;
     Ok(())
 }
 
 /// Every table this build keeps.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 14] = [
     "setting",
     "node",
     "traffic",
@@ -589,12 +656,15 @@ const TABLES: [&str; 12] = [
     "ping_hour",
     "backup_token",
     "backup_history",
+    "renewal_history",
+    "renewal_telegram_state",
 ];
 
 /// The tables `migrate_to_11` adds. A backup taken before it lacks them and is
 /// still a backup this build restores.
 const HOURLY_TABLES: [&str; 2] = ["metric_hour", "ping_hour"];
 const BACKUP_TABLES: [&str; 2] = ["backup_token", "backup_history"];
+const RENEWAL_TABLES: [&str; 2] = ["renewal_history", "renewal_telegram_state"];
 
 /// One node's stored configuration and last known facts.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -1561,6 +1631,104 @@ impl Db {
         let mut update = tx.prepare("UPDATE node SET sort=?2 WHERE id=?1")?;
         for (sort, (id, _)) in rest.iter().enumerate() {
             update.execute(params![id, sort as i64])?;
+        }
+        Ok(())
+    }
+
+    pub fn confirm_renewal(
+        &self,
+        id: i64,
+        node_name: &str,
+        old_date: &str,
+        new_date: &str,
+        renewed_at: i64,
+        source: &str,
+    ) -> Result<bool> {
+        if !matches!(source, "manual" | "online_auto") {
+            anyhow::bail!("invalid renewal source");
+        }
+
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let current: Option<String> = tx
+            .query_row("SELECT expires_at FROM node WHERE id=?1", [id], |row| row.get(0))
+            .optional()?
+            .flatten();
+
+        if current.as_deref() != Some(old_date) {
+            return Ok(false);
+        }
+
+        let changed = tx.execute(
+            "UPDATE node SET expires_at=?2 WHERE id=?1 AND expires_at=?3",
+            params![id, new_date, old_date],
+        )?;
+
+        if changed != 1 {
+            return Ok(false);
+        }
+
+        tx.execute(
+            "INSERT INTO renewal_history
+             (node_id, node_name, old_expires_at, new_expires_at, renewed_at, source, result)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'success')",
+            params![id, node_name, old_date, new_date, renewed_at, source],
+        )?;
+
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn renewal_telegram_should_send(
+        &self,
+        node_id: i64,
+        old_expires_at: &str,
+        reminder_date: &str,
+        attempted_at: i64,
+    ) -> Result<bool> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO renewal_telegram_state
+         (node_id, old_expires_at, reminder_date, status, last_attempt_at)
+         VALUES (?1, ?2, ?3, 'pending', ?4)
+         ON CONFLICT(node_id, old_expires_at, reminder_date)
+         DO UPDATE SET last_attempt_at = excluded.last_attempt_at
+         WHERE renewal_telegram_state.status = 'pending'",
+            params![node_id, old_expires_at, reminder_date, attempted_at],
+        )?;
+        let status: String = conn.query_row(
+            "SELECT status FROM renewal_telegram_state
+         WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+            params![node_id, old_expires_at, reminder_date],
+            |row| row.get(0),
+        )?;
+        Ok(status != "sent")
+    }
+
+    pub fn renewal_telegram_result(
+        &self,
+        node_id: i64,
+        old_expires_at: &str,
+        reminder_date: &str,
+        attempted_at: i64,
+        error: &str,
+    ) -> Result<()> {
+        let conn = self.conn();
+        if error.is_empty() {
+            conn.execute(
+                "UPDATE renewal_telegram_state
+             SET status='sent', sent_at=?4, last_attempt_at=?5, last_error=''
+             WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+                params![node_id, old_expires_at, reminder_date, attempted_at, attempted_at],
+            )?;
+        } else {
+            conn.execute(
+                "UPDATE renewal_telegram_state
+             SET status='pending', sent_at=NULL, last_attempt_at=?4, last_error=?5
+             WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+                params![node_id, old_expires_at, reminder_date, attempted_at, error],
+            )?;
         }
         Ok(())
     }
@@ -2989,7 +3157,10 @@ impl Db {
                 [table],
                 |r| r.get(0),
             )?;
-            if found == 0 && !(version < 16 && BACKUP_TABLES.contains(table)) {
+            if found == 0
+                && !((version < 16 && BACKUP_TABLES.contains(table))
+                    || (version < 17 && RENEWAL_TABLES.contains(table)))
+            {
                 refuse!("{NOT_A_BACKUP}：缺少 {table} 表");
             }
         }
@@ -3015,7 +3186,7 @@ impl Db {
 
         // Table names are not a schema. Pages are copied verbatim, so the columns
         // the file carries become the ones this hub's statements run against, and
-        // eight correctly named tables holding the wrong columns pass every gate
+        // all required tables holding the wrong columns pass every gate
         // above while leaving the database unusable.
         //
         // Compared against a database this build creates for itself, so there is
@@ -5050,7 +5221,7 @@ mod tests {
         // New backup-report tables start empty and are excluded from this row count.
         assert_eq!(
             upgraded.len(),
-            TABLES.len() - HOURLY_TABLES.len() - BACKUP_TABLES.len() + ID_TABLES.len(),
+            TABLES.len() - HOURLY_TABLES.len() - BACKUP_TABLES.len() - RENEWAL_TABLES.len() + ID_TABLES.len(),
             "every row survives: {upgraded:#?}"
         );
 
