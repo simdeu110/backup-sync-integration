@@ -544,7 +544,6 @@ fn migrate_to_16(conn: &Connection) -> Result<()> {
 ///
 /// Restoring a backup also arrives here: the copy carries its own version and
 /// requires the same migrations a restart would have run.
-
 fn migrate_to_17(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         r#"
