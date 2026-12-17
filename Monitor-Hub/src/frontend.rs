@@ -232,6 +232,9 @@ fn inject_renewal_reminders(html: Vec<u8>) -> Vec<u8> {
     const actions = element("div");
     actions.style.cssText = "display:flex;flex-wrap:wrap;gap:9px;margin-top:18px;";
 
+    const itemStatuses = new Map();
+    const completed = new Set();
+
     visible.forEach(item => {
       const card = element("div");
       card.style.cssText = "padding:12px;margin:10px 0;border:1px solid #e5e7eb;border-radius:9px;";
@@ -242,6 +245,12 @@ fn inject_renewal_reminders(html: Vec<u8>) -> Vec<u8> {
       card.append(element("div", "到期日期：" + item.expires_at));
       card.append(element("div", remaining));
       card.append(element("div", "付款周期：" + item.billing_cycle));
+
+      const itemStatus = element("div", "等待确认");
+      itemStatus.style.cssText = "margin-top:6px;color:#6b7280;";
+      card.append(itemStatus);
+      itemStatuses.set(String(item.id), itemStatus);
+
       panel.append(card);
     });
 
@@ -258,13 +267,24 @@ fn inject_renewal_reminders(html: Vec<u8>) -> Vec<u8> {
     }));
 
     if (authed) {
-      actions.append(button("确认已续费", true, async () => {
-        status.textContent = "正在提交确认…";
-        const confirmButton = actions.querySelector("button:last-child");
-        if (confirmButton) confirmButton.disabled = true;
+      const confirmButton = button("确认已续费", true, async () => {
+        const pending = visible.filter(item => !completed.has(String(item.id)));
+        if (!pending.length) return;
 
-        let succeeded = 0;
-        for (const item of visible) {
+        confirmButton.disabled = true;
+        status.style.color = "#374151";
+        status.textContent = "正在处理 " + pending.length + " 个待确认节点…";
+
+        let succeededThisRound = 0;
+        let failedThisRound = 0;
+
+        for (const item of pending) {
+          const itemStatus = itemStatuses.get(String(item.id));
+          if (itemStatus) {
+            itemStatus.textContent = "正在确认…";
+            itemStatus.style.color = "#2563eb";
+          }
+
           try {
             const response = await fetch(
               "/api/renewal-reminders/" + encodeURIComponent(item.id) + "/confirm",
@@ -279,20 +299,38 @@ fn inject_renewal_reminders(html: Vec<u8>) -> Vec<u8> {
             if (!response.ok) {
               throw new Error(data.message || data.error || ("请求失败：" + response.status));
             }
-            succeeded++;
+
+            completed.add(String(item.id));
+            succeededThisRound++;
+            if (itemStatus) {
+              itemStatus.textContent = "✓ 确认成功，到期日期已更新";
+              itemStatus.style.color = "#15803d";
+            }
           } catch (error) {
-            status.textContent = error.message || "续期确认失败，请刷新后重试。";
+            failedThisRound++;
+            if (itemStatus) {
+              itemStatus.textContent = "✗ 确认失败：" + (error.message || String(error));
+              itemStatus.style.color = "#b91c1c";
+            }
           }
         }
 
-        if (succeeded === visible.length) {
+        if (completed.size === visible.length) {
           status.style.color = "#15803d";
-          status.textContent = "续期确认成功，到期日期已更新。";
-          setTimeout(() => location.reload(), 1000);
-        } else if (confirmButton) {
+          status.textContent = "全部 " + completed.size + " 个节点确认成功，页面即将刷新。";
+          setTimeout(() => location.reload(), 1200);
+        } else {
+          const remaining = visible.length - completed.size;
+          status.style.color = "#b91c1c";
+          status.textContent =
+            "本次成功 " + succeededThisRound +
+            " 个，失败 " + failedThisRound +
+            " 个；还有 " + remaining +
+            " 个节点未确认。再次点击只会重试未成功的节点。";
           confirmButton.disabled = false;
         }
-      }));
+      });
+      actions.append(confirmButton);
     } else {
       actions.append(button("登录后确认已续费", true, () => {
         try {
