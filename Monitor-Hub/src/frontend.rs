@@ -87,7 +87,15 @@ pub struct Theme {
 pub async fn serve(State(app): State<Shared>, headers: HeaderMap, uri: Uri) -> Response {
     let known = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok());
     let path = uri.path().trim_start_matches('/');
-    respond(&app, path, uri.query(), known, &headers, &|html| stamp_icons(&app, html))
+    let public_shell = !path.starts_with("admin/");
+    respond(&app, path, uri.query(), known, &headers, &|html| {
+        let html = stamp_icons(&app, html);
+        if public_shell {
+            inject_renewal_reminders(html)
+        } else {
+            html
+        }
+    })
 }
 
 /// What `serve` answers for `path`. `shell` rewrites the HTML shell on its way
@@ -155,6 +163,228 @@ fn respond(
 /// icon by its URL and, on an ordinary navigation, shows the one it holds
 /// without asking again, whatever the cache headers say; only a reload fetches
 /// it anew.
+fn inject_renewal_reminders(html: Vec<u8>) -> Vec<u8> {
+    const SCRIPT: &str = r##"
+<script id="monitor-renewal-reminders">
+(() => {
+  if (window.__monitorRenewalReminderStarted) return;
+  window.__monitorRenewalReminderStarted = true;
+
+  const snoozePrefix = "mh_renewal_snooze_";
+  const pendingKey = "mh_renewal_return";
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function button(text, primary, handler) {
+    const b = element("button", text);
+    b.type = "button";
+    b.style.cssText =
+      "border:0;border-radius:8px;padding:10px 15px;cursor:pointer;font-size:14px;" +
+      (primary
+        ? "background:#2563eb;color:white;"
+        : "background:#e5e7eb;color:#111827;");
+    b.addEventListener("click", handler);
+    return b;
+  }
+
+  function show(reminders, authed) {
+    if (!reminders.length) return;
+
+    const now = Date.now();
+    const visible = reminders.filter(item => {
+      try {
+        const until = Number(localStorage.getItem(
+          snoozePrefix + item.id + "_" + item.expires_at
+        ) || 0);
+        return !Number.isFinite(until) || until <= now;
+      } catch {
+        return true;
+      }
+    });
+    if (!visible.length) return;
+
+    const overlay = element("div");
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.58);" +
+      "display:flex;align-items:center;justify-content:center;padding:18px;";
+
+    const panel = element("section");
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-label", "VPS 续费提醒");
+    panel.style.cssText =
+      "width:min(520px,100%);max-height:85vh;overflow:auto;background:white;color:#111827;" +
+      "border-radius:14px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.28);" +
+      "font:14px/1.6 system-ui,-apple-system,sans-serif;";
+
+    panel.append(element("h2", "VPS 续费提醒"));
+    panel.lastChild.style.cssText = "font-size:19px;font-weight:700;margin:0 0 8px;";
+    panel.append(element("p", "以下节点即将到期，请确认是否已经续费。"));
+    panel.lastChild.style.cssText = "color:#4b5563;margin:0 0 16px;";
+
+    const status = element("p", "");
+    status.style.cssText = "color:#b91c1c;margin:12px 0 0;white-space:pre-wrap;";
+    const actions = element("div");
+    actions.style.cssText = "display:flex;flex-wrap:wrap;gap:9px;margin-top:18px;";
+
+    const itemStatuses = new Map();
+    const completed = new Set();
+
+    visible.forEach(item => {
+      const card = element("div");
+      card.style.cssText = "padding:12px;margin:10px 0;border:1px solid #e5e7eb;border-radius:9px;";
+      const remaining = item.days_remaining === 0
+        ? "今天到期"
+        : "剩余 " + item.days_remaining + " 天";
+      card.append(element("strong", item.name));
+      card.append(element("div", "到期日期：" + item.expires_at));
+      card.append(element("div", remaining));
+      card.append(element("div", "付款周期：" + item.billing_cycle));
+
+      const itemStatus = element("div", "等待确认");
+      itemStatus.style.cssText = "margin-top:6px;color:#6b7280;";
+      card.append(itemStatus);
+      itemStatuses.set(String(item.id), itemStatus);
+
+      panel.append(card);
+    });
+
+    actions.append(button("暂未续费", false, () => {
+      visible.forEach(item => {
+        try {
+          localStorage.setItem(
+            snoozePrefix + item.id + "_" + item.expires_at,
+            String(Date.now() + 24 * 60 * 60 * 1000)
+          );
+        } catch {}
+      });
+      overlay.remove();
+    }));
+
+    if (authed) {
+      const confirmButton = button("确认已续费", true, async () => {
+        const pending = visible.filter(item => !completed.has(String(item.id)));
+        if (!pending.length) return;
+
+        confirmButton.disabled = true;
+        status.style.color = "#374151";
+        status.textContent = "正在处理 " + pending.length + " 个待确认节点…";
+
+        let succeededThisRound = 0;
+        let failedThisRound = 0;
+
+        for (const item of pending) {
+          const itemStatus = itemStatuses.get(String(item.id));
+          if (itemStatus) {
+            itemStatus.textContent = "正在确认…";
+            itemStatus.style.color = "#2563eb";
+          }
+
+          try {
+            const response = await fetch(
+              "/api/renewal-reminders/" + encodeURIComponent(item.id) + "/confirm",
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({old_expires_at: item.expires_at})
+              }
+            );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              throw new Error(data.message || data.error || ("请求失败：" + response.status));
+            }
+
+            completed.add(String(item.id));
+            succeededThisRound++;
+            if (itemStatus) {
+              itemStatus.textContent = "✓ 确认成功，到期日期已更新";
+              itemStatus.style.color = "#15803d";
+            }
+          } catch (error) {
+            failedThisRound++;
+            if (itemStatus) {
+              itemStatus.textContent = "✗ 确认失败：" + (error.message || String(error));
+              itemStatus.style.color = "#b91c1c";
+            }
+          }
+        }
+
+        if (completed.size === visible.length) {
+          status.style.color = "#15803d";
+          status.textContent = "全部 " + completed.size + " 个节点确认成功，页面即将刷新。";
+          setTimeout(() => location.reload(), 1200);
+        } else {
+          const remaining = visible.length - completed.size;
+          status.style.color = "#b91c1c";
+          status.textContent =
+            "本次成功 " + succeededThisRound +
+            " 个，失败 " + failedThisRound +
+            " 个；还有 " + remaining +
+            " 个节点未确认。再次点击只会重试未成功的节点。";
+          confirmButton.disabled = false;
+        }
+      });
+      actions.append(confirmButton);
+    } else {
+      actions.append(button("登录后确认已续费", true, () => {
+        try {
+          sessionStorage.setItem(pendingKey, "1");
+        } catch {}
+        location.href = "/admin/nodes";
+      }));
+    }
+
+    panel.append(actions, status);
+    overlay.append(panel);
+    document.body.append(overlay);
+  }
+
+  async function start() {
+    try {
+      const [reminderResponse, meResponse] = await Promise.all([
+        fetch("/api/renewal-reminders", {credentials: "same-origin"}),
+        fetch("/api/me", {credentials: "same-origin"})
+      ]);
+      if (!reminderResponse.ok) return;
+      const data = await reminderResponse.json();
+      const me = meResponse.ok ? await meResponse.json() : {};
+      show(Array.isArray(data.reminders) ? data.reminders : [], !!me.authed);
+    } catch {
+      // A reminder failure must never prevent the public status page from loading.
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start, {once: true});
+  } else {
+    start();
+  }
+})();
+</script>
+"##;
+
+    let mut text = match String::from_utf8(html) {
+        Ok(text) => text,
+        Err(error) => return error.into_bytes(),
+    };
+    if text.contains("monitor-renewal-reminders") {
+        return text.into_bytes();
+    }
+
+    if let Some(index) = text.rfind("</body>") {
+        text.insert_str(index, SCRIPT);
+    } else {
+        text.push_str(SCRIPT);
+    }
+    text.into_bytes()
+}
+
 fn stamp_icons(app: &App, html: Vec<u8>) -> Vec<u8> {
     let mut text = match String::from_utf8(html) {
         Ok(text) => text,

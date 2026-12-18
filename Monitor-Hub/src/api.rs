@@ -10,7 +10,7 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Months, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tracing::{debug, info, warn};
@@ -527,6 +527,138 @@ fn with_visible_nodes<T>(
         .map(|n| node_view(n, agents.get(&n.id), traffic.get(&n.id).unwrap_or(&none), full, now, &hub))
         .collect();
     Ok(f(&views))
+}
+
+fn renewal_cycle_months(cycle: &str) -> Option<u32> {
+    const NAMED: &[(&str, u32)] = &[
+        ("monthly", 1),
+        ("quarterly", 3),
+        ("semiannual", 6),
+        ("yearly", 12),
+        ("biennial", 24),
+        ("triennial", 36),
+    ];
+
+    NAMED
+        .iter()
+        .find(|(name, _)| *name == cycle)
+        .map(|(_, months)| *months)
+        .or_else(|| cycle.strip_suffix('m')?.parse::<u32>().ok().filter(|months| (1..=1200).contains(months)))
+}
+
+#[derive(serde::Deserialize)]
+pub struct RenewalConfirm {
+    old_expires_at: String,
+}
+
+pub async fn renewal_reminders(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    let full = authed(&app, &headers);
+    if !full && !app.public_page() {
+        return (StatusCode::OK, Json(json!({"reminders": []}))).into_response();
+    }
+
+    let nodes = match app.db.nodes() {
+        Ok(nodes) => nodes,
+        Err(error) => {
+            warn!("could not load renewal reminders: {error:#}");
+            return answer(StatusCode::INTERNAL_SERVER_ERROR, "读取续费提醒失败");
+        }
+    };
+
+    let now = Utc::now();
+    let hub_zone = app.db.hub_zone();
+    let reminders: Vec<Value> = nodes
+        .iter()
+        .filter(|node| full || node.public)
+        .filter_map(|node| {
+            let old_date = node.expires_at.as_deref()?;
+            let expires = old_date.parse::<NaiveDate>().ok()?;
+            renewal_cycle_months(&node.billing_cycle)?;
+            let today = Zone::billing(&node.billing_timezone, &hub_zone).date(now);
+            let days = (expires - today).num_days();
+            if !(0..=3).contains(&days) {
+                return None;
+            }
+
+            Some(json!({
+                "id": node.id,
+                "name": node.name,
+                "expires_at": old_date,
+                "days_remaining": days,
+                "billing_cycle": node.billing_cycle
+            }))
+        })
+        .collect();
+
+    (StatusCode::OK, Json(json!({"reminders": reminders}))).into_response()
+}
+
+pub async fn confirm_renewal(
+    _: Admin,
+    State(app): State<Shared>,
+    Path(id): Path<i64>,
+    Json(input): Json<RenewalConfirm>,
+) -> Response {
+    let old_date = match input.old_expires_at.parse::<NaiveDate>() {
+        Ok(date) if date.to_string() == input.old_expires_at => date,
+        _ => return answer(StatusCode::BAD_REQUEST, "原到期日期格式无效"),
+    };
+
+    let node = match app.db.node(id) {
+        Ok(Some(node)) => node,
+        Ok(None) => return answer(StatusCode::NOT_FOUND, "节点不存在"),
+        Err(error) => {
+            warn!("could not load node for renewal: {error:#}");
+            return answer(StatusCode::INTERNAL_SERVER_ERROR, "读取节点失败");
+        }
+    };
+
+    if node.expires_at.as_deref() != Some(input.old_expires_at.as_str()) {
+        return answer(StatusCode::CONFLICT, "节点到期日期已发生变化，请刷新提醒");
+    }
+
+    let Some(months) = renewal_cycle_months(&node.billing_cycle) else {
+        return answer(StatusCode::BAD_REQUEST, "该付款周期不支持自动续期");
+    };
+
+    let Some(new_date) = old_date.checked_add_months(Months::new(months)) else {
+        return answer(StatusCode::BAD_REQUEST, "新到期日期超出支持范围");
+    };
+
+    let new_date = new_date.to_string();
+    let now = Utc::now();
+
+    match app.db.confirm_renewal(
+        node.id,
+        &node.name,
+        &input.old_expires_at,
+        &new_date,
+        now.timestamp(),
+        "manual",
+    ) {
+        Ok(true) => {
+            info!(
+                "administrator confirmed renewal for node {}: {} -> {}",
+                node.name, input.old_expires_at, new_date
+            );
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "node_id": node.id,
+                    "node_name": node.name,
+                    "old_expires_at": input.old_expires_at,
+                    "new_expires_at": new_date
+                })),
+            )
+                .into_response()
+        }
+        Ok(false) => answer(StatusCode::CONFLICT, "到期日期已变化或该日期已经确认续期"),
+        Err(error) => {
+            warn!("manual renewal failed for node {}: {error:#}", node.id);
+            answer(StatusCode::INTERNAL_SERVER_ERROR, "续期失败，数据库未完成更新")
+        }
+    }
 }
 
 pub async fn nodes(State(app): State<Shared>, headers: HeaderMap) -> Response {
