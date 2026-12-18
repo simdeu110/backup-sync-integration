@@ -228,13 +228,21 @@ export function NodeDetail({ node, historyDays, price, rates, primary, admin = f
   const [backupRetry, setBackupRetry] = useState(0)
   const showBackupView = admin && backupView
   const tab = controlledTab ?? localTab
-  useEffect(() => {
-    if (!admin) {
-      setBackupView(false)
-      setBackupRecords([])
-      setBackupError("")
-    }
-  }, [admin])
+
+  // Start each explicit backup-panel visit or retry with a clean loading state.
+  const openBackupView = useCallback(() => {
+    setBackupRecords([])
+    setBackupLoading(true)
+    setBackupError("")
+    setBackupView(true)
+  }, [])
+
+  const retryBackup = useCallback(() => {
+    setBackupRecords([])
+    setBackupLoading(true)
+    setBackupError("")
+    setBackupRetry((n) => n + 1)
+  }, [])
   const setTab = useCallback((next: TabKey) => {
     setLocalTab(next)
     onTab?.(next)
@@ -307,9 +315,6 @@ export function NodeDetail({ node, historyDays, price, rates, primary, admin = f
   useEffect(() => {
     if (!showBackupView) return
     let active = true
-    setBackupRecords([])
-    setBackupLoading(true)
-    setBackupError("")
     api<{ records: BackupRecord[] }>(`/nodes/${node.id}/backups`)
       .then((result) => { if (active) setBackupRecords(result.records ?? []) })
       .catch((error: unknown) => { if (active) setBackupError(error instanceof Error ? error.message : "读取备份记录失败") })
@@ -890,7 +895,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, admin = f
               : -1
             if (to < 0) return
             e.preventDefault()
-            if (visibleTabs[to].key === "backups") setBackupView(true)
+            if (visibleTabs[to].key === "backups") openBackupView()
             else { setBackupView(false); setTab(visibleTabs[to].key as TabKey) }
             // Without scrolling: the next tab is in the row the reader is on,
             // and focus's own scroll moved the page 21 px at its foot.
@@ -907,7 +912,7 @@ export function NodeDetail({ node, historyDays, price, rates, primary, admin = f
               aria-controls="node-tabpanel"
               tabIndex={(showBackupView ? "backups" : tab) === t.key ? 0 : -1}
               onClick={() => {
-                if (t.key === "backups") setBackupView(true)
+                if (t.key === "backups") openBackupView()
                 else { setBackupView(false); setTab(t.key as TabKey) }
               }}
               className={`-mb-px inline-flex min-h-9 items-center border-b-2 px-0.5 text-sm transition-colors sm:min-h-8 ${RING} ${
@@ -983,10 +988,10 @@ export function NodeDetail({ node, historyDays, price, rates, primary, admin = f
         <div ref={content} className="space-y-3 py-2" aria-busy={backupLoading}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">仅管理员可见 · 最近 200 条备份记录</p>
-            <button type="button" onClick={() => setBackupRetry((n) => n + 1)} className={`rounded-md border px-2.5 py-1 text-xs hover:bg-muted ${RING}`}>刷新</button>
+            <button type="button" onClick={retryBackup} className={`rounded-md border px-2.5 py-1 text-xs hover:bg-muted ${RING}`}>刷新</button>
           </div>
           {backupError ? (
-            <Placeholder className="min-h-24" tone="error"><span>{backupError}</span><button type="button" onClick={() => setBackupRetry((n) => n + 1)} className="ml-2 underline">重试</button></Placeholder>
+            <Placeholder className="min-h-24" tone="error"><span>{backupError}</span><button type="button" onClick={retryBackup} className="ml-2 underline">重试</button></Placeholder>
           ) : backupLoading && backupRecords.length === 0 ? (
             <Skeleton className="h-24 w-full" />
           ) : backupRecords.length === 0 ? (

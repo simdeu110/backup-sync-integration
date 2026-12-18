@@ -594,6 +594,7 @@ export default function App() {
             <Card className="flex-col bg-card p-4 sm:p-6">
               <Suspense fallback={<Skeleton className="h-[34rem]" />}>
                 <Detail
+                  key={`${selected.id}:${me.authed ? "admin" : "guest"}`}
                   node={selected}
                   historyDays={me.history_days ?? 7}
                   admin={me.authed}
