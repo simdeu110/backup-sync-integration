@@ -543,18 +543,55 @@ fn renewable_cycle(cycle: &str) -> bool {
     }
 }
 
-/// Sends one Telegram renewal reminder per node, old expiry date and
-/// billing-local calendar day. Failed deliveries remain pending and are retried
-/// by the next housekeeping pass. Webhooks and other notification events are
-/// intentionally unaffected.
+/// Sends Telegram renewal reminders with a 30-minute retry interval.
+/// After three failed Telegram attempts, sends one alert through the configured
+/// Webhook. The email-alert claim is persisted before the Webhook request.
+async fn renewal_email_alert(
+    app: &App,
+    webhook: Option<&Channel>,
+    node_id: i64,
+    old_expires_at: &str,
+    reminder_date: &str,
+    note: &Note,
+) -> Result<()> {
+    let Some(webhook) = webhook else {
+        warn!("Telegram renewal retries exhausted for node {}; no Webhook is configured", node_id);
+        return Ok(());
+    };
+
+    if !app.db.renewal_telegram_email_claim(node_id, old_expires_at, reminder_date, Utc::now().timestamp())? {
+        return Ok(());
+    }
+
+    match post(app, webhook, note).await {
+        Ok(()) => {
+            info!("Renewal email alert delivered through Webhook for node {}", node_id);
+        }
+        Err(failure) => {
+            // One-shot attempt: the persisted claim prevents duplicate emails.
+            warn!("Renewal email alert through Webhook failed for node {}: {}", node_id, failure.reason);
+        }
+    }
+
+    Ok(())
+}
+
 pub async fn renewal_reminders(app: Shared, now: DateTime<Utc>) -> Result<()> {
-    // The existing setting disables both expiry reminders and renewal notices.
     if number(&app, "notify_expiry") == 0 {
         return Ok(());
     }
 
-    let channel = channels(&app).into_iter().find(|c| matches!(c, &Channel::Telegram { .. }));
-    let Some(channel) = channel else {
+    let mut telegram_channel = None;
+    let mut webhook_channel = None;
+
+    for channel in channels(&app) {
+        match &channel {
+            Channel::Telegram { .. } => telegram_channel = Some(channel),
+            Channel::Webhook { .. } => webhook_channel = Some(channel),
+        }
+    }
+
+    let Some(channel) = telegram_channel else {
         return Ok(());
     };
 
@@ -580,9 +617,11 @@ pub async fn renewal_reminders(app: Shared, now: DateTime<Utc>) -> Result<()> {
         }
 
         let reminder_date = today.to_string();
-        if !app.db.renewal_telegram_should_send(node.id, old_date, &reminder_date, attempted_at)? {
+        let Some(attempt) =
+            app.db.renewal_telegram_should_send(node.id, old_date, &reminder_date, attempted_at)?
+        else {
             continue;
-        }
+        };
 
         let remaining = match days {
             0 => "今天到期".to_owned(),
@@ -604,6 +643,13 @@ pub async fn renewal_reminders(app: Shared, now: DateTime<Utc>) -> Result<()> {
             time: attempted_at,
         };
 
+        if attempt == 0 {
+            // Three Telegram attempts have already failed. Only send email.
+            renewal_email_alert(&app, webhook_channel.as_ref(), node.id, old_date, &reminder_date, &note)
+                .await?;
+            continue;
+        }
+
         match post(&app, &channel, &note).await {
             Ok(()) => {
                 app.db.renewal_telegram_result(
@@ -616,7 +662,11 @@ pub async fn renewal_reminders(app: Shared, now: DateTime<Utc>) -> Result<()> {
                 info!("Telegram renewal reminder delivered for node {}", node.name);
             }
             Err(failure) => {
-                warn!("Telegram renewal reminder for node {} remains pending: {}", node.name, failure.reason);
+                warn!(
+                    "Telegram renewal reminder attempt {}/3 failed for node {}: {}",
+                    attempt, node.name, failure.reason
+                );
+
                 app.db.renewal_telegram_result(
                     node.id,
                     old_date,
@@ -624,6 +674,18 @@ pub async fn renewal_reminders(app: Shared, now: DateTime<Utc>) -> Result<()> {
                     Utc::now().timestamp(),
                     &failure.reason,
                 )?;
+
+                if attempt >= 3 {
+                    renewal_email_alert(
+                        &app,
+                        webhook_channel.as_ref(),
+                        node.id,
+                        old_date,
+                        &reminder_date,
+                        &note,
+                    )
+                    .await?;
+                }
             }
         }
     }

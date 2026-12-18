@@ -296,6 +296,8 @@ CREATE TABLE IF NOT EXISTS renewal_telegram_state (
     last_attempt_at INTEGER NOT NULL DEFAULT 0,
     sent_at INTEGER,
     last_error TEXT NOT NULL DEFAULT '',
+    telegram_attempts INTEGER NOT NULL DEFAULT 0,
+    email_alerted_at INTEGER DEFAULT NULL,
     PRIMARY KEY (node_id, old_expires_at, reminder_date)
 );
 
@@ -315,7 +317,7 @@ CREATE TABLE IF NOT EXISTS renewal_telegram_state (
 /// cannot: `open` runs `SCHEMA` before migrating, and on an older file the
 /// column is not there yet. `an_upgraded_release_matches_a_fresh_database`
 /// holds every migration to these rules, starting from v1.0.0's schema.
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 /// Adds a column older databases lack. A duplicate column indicates the
 /// migration has already run; every other error must propagate.
@@ -567,6 +569,8 @@ fn migrate_to_17(conn: &Connection) -> Result<()> {
             last_attempt_at INTEGER NOT NULL DEFAULT 0,
             sent_at INTEGER,
             last_error TEXT NOT NULL DEFAULT '',
+            telegram_attempts INTEGER NOT NULL DEFAULT 0,
+            email_alerted_at INTEGER DEFAULT NULL,
             PRIMARY KEY (node_id, old_expires_at, reminder_date)
         );
     "#,
@@ -577,6 +581,13 @@ fn migrate_to_17(conn: &Connection) -> Result<()> {
 fn migrate_to_18(conn: &Connection) -> Result<()> {
     // v17 的部分历史数据库缺少备份表；复用 v16 的 IF NOT EXISTS 建表迁移。
     migrate_to_16(conn)?;
+    Ok(())
+}
+
+fn migrate_to_19(conn: &Connection) -> Result<()> {
+    // Telegram 续费提醒重试次数，以及邮件告警的一次性触发记录。
+    add_column(conn, "renewal_telegram_state", "telegram_attempts INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "renewal_telegram_state", "email_alerted_at INTEGER DEFAULT NULL")?;
     Ok(())
 }
 
@@ -635,6 +646,9 @@ fn migrate(conn: &Connection, from: i64) -> Result<()> {
     }
     if from < 18 {
         migrate_to_18(&tx)?;
+    }
+    if from < 19 {
+        migrate_to_19(&tx)?;
     }
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
     tx.commit()?;
@@ -1685,24 +1699,50 @@ impl Db {
         old_expires_at: &str,
         reminder_date: &str,
         attempted_at: i64,
-    ) -> Result<bool> {
+    ) -> Result<Option<i64>> {
         let conn = self.conn();
-        conn.execute(
+        let changed = conn.execute(
             "INSERT INTO renewal_telegram_state
-         (node_id, old_expires_at, reminder_date, status, last_attempt_at)
-         VALUES (?1, ?2, ?3, 'pending', ?4)
-         ON CONFLICT(node_id, old_expires_at, reminder_date)
-         DO UPDATE SET last_attempt_at = excluded.last_attempt_at
-         WHERE renewal_telegram_state.status = 'pending'",
+             (node_id, old_expires_at, reminder_date, status, last_attempt_at, telegram_attempts)
+             VALUES (?1, ?2, ?3, 'pending', ?4, 1)
+             ON CONFLICT(node_id, old_expires_at, reminder_date)
+             DO UPDATE SET
+                 last_attempt_at = excluded.last_attempt_at,
+                 telegram_attempts = renewal_telegram_state.telegram_attempts + 1
+             WHERE renewal_telegram_state.status = 'pending'
+               AND renewal_telegram_state.telegram_attempts < 3
+               AND (
+                   renewal_telegram_state.last_attempt_at = 0
+                   OR renewal_telegram_state.last_attempt_at <= excluded.last_attempt_at - 1800
+               )",
             params![node_id, old_expires_at, reminder_date, attempted_at],
         )?;
-        let status: String = conn.query_row(
-            "SELECT status FROM renewal_telegram_state
-         WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+
+        if changed > 0 {
+            let attempts: i64 = conn.query_row(
+                "SELECT telegram_attempts FROM renewal_telegram_state
+                 WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+                params![node_id, old_expires_at, reminder_date],
+                |row| row.get(0),
+            )?;
+            return Ok(Some(attempts));
+        }
+
+        // 第三次 Telegram 失败后，允许 housekeeping 处理尚未发送的邮件告警。
+        let email_pending: Option<i64> = conn.query_row(
+            "SELECT CASE
+                 WHEN status='pending'
+                  AND telegram_attempts >= 3
+                  AND email_alerted_at IS NULL
+                 THEN 0
+             END
+             FROM renewal_telegram_state
+             WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
             params![node_id, old_expires_at, reminder_date],
             |row| row.get(0),
         )?;
-        Ok(status != "sent")
+
+        Ok(email_pending)
     }
 
     pub fn renewal_telegram_result(
@@ -1717,19 +1757,41 @@ impl Db {
         if error.is_empty() {
             conn.execute(
                 "UPDATE renewal_telegram_state
-             SET status='sent', sent_at=?4, last_attempt_at=?5, last_error=''
-             WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+                 SET status='sent', sent_at=?4, last_attempt_at=?5, last_error=''
+                 WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
                 params![node_id, old_expires_at, reminder_date, attempted_at, attempted_at],
             )?;
         } else {
             conn.execute(
                 "UPDATE renewal_telegram_state
-             SET status='pending', sent_at=NULL, last_attempt_at=?4, last_error=?5
-             WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
+                 SET status='pending', sent_at=NULL, last_attempt_at=?4, last_error=?5
+                 WHERE node_id=?1 AND old_expires_at=?2 AND reminder_date=?3",
                 params![node_id, old_expires_at, reminder_date, attempted_at, error],
             )?;
         }
         Ok(())
+    }
+
+    /// Claims the one permitted email-alert attempt before making the request.
+    pub fn renewal_telegram_email_claim(
+        &self,
+        node_id: i64,
+        old_expires_at: &str,
+        reminder_date: &str,
+        attempted_at: i64,
+    ) -> Result<bool> {
+        let changed = self.conn().execute(
+            "UPDATE renewal_telegram_state
+             SET email_alerted_at=?4
+             WHERE node_id=?1
+               AND old_expires_at=?2
+               AND reminder_date=?3
+               AND status='pending'
+               AND telegram_attempts >= 3
+               AND email_alerted_at IS NULL",
+            params![node_id, old_expires_at, reminder_date, attempted_at],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn set_expiry(&self, id: i64, date: &str) -> Result<()> {
@@ -3497,6 +3559,131 @@ mod tests {
 
     fn db() -> Db {
         Db::open(":memory:").unwrap()
+    }
+
+    #[test]
+    fn renewal_telegram_retries_three_times_at_30_minute_intervals_then_claims_email_once() {
+        let db = db();
+        let node_id = 9001;
+        let old_expires_at = "2027-01-31";
+        let reminder_date = "2027-01-28";
+
+        // First Telegram attempt.
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 10_000).unwrap(),
+            Some(1)
+        );
+        db.renewal_telegram_result(node_id, old_expires_at, reminder_date, 10_000, "first failure").unwrap();
+
+        // No retry before 30 minutes; retry exactly at the boundary.
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 11_799).unwrap(),
+            None
+        );
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 11_800).unwrap(),
+            Some(2)
+        );
+        db.renewal_telegram_result(node_id, old_expires_at, reminder_date, 11_800, "second failure").unwrap();
+
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 13_599).unwrap(),
+            None
+        );
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 13_600).unwrap(),
+            Some(3)
+        );
+        db.renewal_telegram_result(node_id, old_expires_at, reminder_date, 13_600, "third failure").unwrap();
+
+        // The third failure immediately offers the email path.
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 13_601).unwrap(),
+            Some(0)
+        );
+
+        // The email alert can be claimed once only.
+        assert!(db.renewal_telegram_email_claim(node_id, old_expires_at, reminder_date, 13_601,).unwrap());
+        assert!(!db.renewal_telegram_email_claim(node_id, old_expires_at, reminder_date, 13_602,).unwrap());
+
+        // Once claimed, housekeeping must not offer another email or Telegram attempt.
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 20_000).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn renewal_telegram_success_prevents_later_retries() {
+        let db = db();
+        let node_id = 9002;
+        let old_expires_at = "2027-02-28";
+        let reminder_date = "2027-02-25";
+
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 30_000).unwrap(),
+            Some(1)
+        );
+        db.renewal_telegram_result(node_id, old_expires_at, reminder_date, 30_000, "").unwrap();
+
+        assert_eq!(
+            db.renewal_telegram_should_send(node_id, old_expires_at, reminder_date, 31_800).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn renewal_telegram_v18_migration_adds_columns_and_preserves_existing_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+
+        // Minimal v18 form of the table, deliberately without either v19 column.
+        conn.execute_batch(
+            "CREATE TABLE renewal_telegram_state (
+                node_id INTEGER NOT NULL,
+                old_expires_at TEXT NOT NULL,
+                reminder_date TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                last_attempt_at INTEGER NOT NULL DEFAULT 0,
+                sent_at INTEGER,
+                last_error TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (node_id, old_expires_at, reminder_date)
+            );
+            INSERT INTO renewal_telegram_state
+                (node_id, old_expires_at, reminder_date, status, last_attempt_at, last_error)
+            VALUES (77, '2027-03-31', '2027-03-28', 'pending', 12345, 'kept error');
+            PRAGMA user_version = 18;",
+        )
+        .unwrap();
+
+        migrate(&conn, 18).unwrap();
+
+        let (attempts, email_alerted_at, last_attempt_at, last_error): (i64, Option<i64>, i64, String) = conn
+            .query_row(
+                "SELECT telegram_attempts, email_alerted_at, last_attempt_at, last_error
+                 FROM renewal_telegram_state
+                 WHERE node_id=77 AND old_expires_at='2027-03-31' AND reminder_date='2027-03-28'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+
+        assert_eq!(attempts, 0, "existing rows receive the new column default");
+        assert_eq!(email_alerted_at, None);
+        assert_eq!(last_attempt_at, 12_345);
+        assert_eq!(last_error, "kept error");
+
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 19);
+
+        let new_columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('renewal_telegram_state')
+             WHERE name IN ('telegram_attempts', 'email_alerted_at')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(new_columns, 2);
     }
 
     #[test]
